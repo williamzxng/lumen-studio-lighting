@@ -70,15 +70,14 @@ On a phone, swipe through the pictures below the portrait and switch between **S
 
 ## How it works
 
-Both views share the same lighting setup. The studio uses a simplified model of David so you can move around quickly. The portrait uses a detailed 3D scan of a plaster cast.
+Lumen renders both views entirely in your browser. **React** and **TypeScript** keep the controls and the scene in sync. **Three.js** manages the cameras and models. **WebGL 2** lets Lumen run custom lighting programs, called **GLSL shaders**, on your device’s graphics processor (GPU).
 
-**Why do bigger lights make softer shadows?** In **Soft daylight**, select **Key** and reduce **Size**. Watch the shadow beside the nose sharpen. Lumen checks how much of the lamp each point on the face can see. With a wide lamp, the nose can block part of the light while the rest still reaches the cheek, softening the shadow’s edge.
+- **Two models, one setup.** The HD portrait uses a museum scan of David’s head refined to 1.9 million triangles. The studio view uses a lighter version with 64,800 triangles to keep camera movement smooth.
+- **Soft shadows in real time.** A 3D map called a *signed distance field* records how far each point in space is from the sculpture. The [shadow shader](src/scene/surfaceLighting.frag) uses it to skip empty space and take finer steps around the curls as it traces paths towards each lamp.
+- **Fast edits.** A [C++ tool](scripts/bounce.cpp) precomputes how light bounces across the plaster. During editing, the [HD renderer](src/scene/Sculpture.ts) stores each lamp’s contribution separately on the GPU. Move one lamp and it reuses the results for the others.
+- **Surface and colour.** A [material shader](src/scene/grain.glsl) adds fine plaster grain that stays fixed to the surface as David turns. A [lookup table](src/scene/display.glsl) built from Blender’s AgX colour transform helps preserve detail in bright highlights.
 
-**Where does the light in the shadows come from?** Lumen also estimates how much light bounces off the floor and backdrop. Try changing **Scene → Backdrop** from dark grey to white and look under the jaw.
-
-**How does it update so quickly?** Lumen calculates each lamp’s effect separately. Move one light and it reuses the results for the others. Change just the colour or brightness and it can usually reuse the shadows too.
-
-Lumen runs in your browser using React, TypeScript, Three.js and WebGL 2. For a real shoot, treat the power settings as relative brightness. [Explore the rendering details](docs/rendering.md).
+[Explore the rendering pipeline, path-traced exports and performance tests](docs/rendering.md)
 
 ## Run locally
 
