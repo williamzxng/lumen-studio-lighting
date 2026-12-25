@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Grazing shadows below the shoulder · Lumen</title>
+  <style>
+    body {
+      background: #17181c;
+      color: #eff0f2;
+      font: 15px/1.5 system-ui;
+      margin: 20px;
+    }
+    #portrait {
+      position: absolute;
+      left: -1800px;
+      width: 480px;
+      height: 580px;
+    }
+    output {
+      display: block;
+      color: #ffcb84;
+    }
+    main {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    figure {
+      margin: 0;
+    }
+    canvas {
+      display: block;
+    }
+  </style>
+  <output>Loading…</output>
+  <canvas id="portrait"></canvas>
+  <pre></pre>
+  <main></main>
+  <script type="module">
+    import { Portrait } from '../src/scene/Portrait.ts'
+    import { presets } from '../src/lighting.ts'
+    const output = document.querySelector('output'),
+      canvas = document.querySelector('#portrait')
+    const summary = document.querySelector('pre')
+    const rig = { ...presets[0], turn: -43 }
+    let resolve, reject
+    const initial = new Promise((ok, no) => {
+      resolve = ok
+      reject = no
+    })
+    const portrait = new Portrait(canvas, rig, (state) => {
+      if (state === 'ready') resolve()
+      if (state === 'error' || state === 'live') reject(Error('HD unavailable'))
+    })
+    // In this view the curved support is occluded by the lower edge of the
+    // shoulder. Sample a patch inside the soft shadow, clear of the silhouette.
+    // Averaging down each column rejects grain. A symmetric second difference
+    // cancels a linear gradient, leaving the repeating bright and dark ridges.
+    const patch = document.createElement('canvas')
+    patch.width = 555
+    patch.height = 399
+    const ctx = patch.getContext('2d', { willReadFrequently: true })
+    function capture() {
+      ctx.drawImage(canvas, 0, 0, canvas.width, canvas.height, -572, -1251, 1440, 1740)
+      return ctx.getImageData(0, 0, 555, 399)
+    }
+    function bands({ data }) {
+      let energy = 0,
+        peak = 0,
+        count = 0
+      for (let y = 152; y < 316; y += 10) {
+        const column = (x) => {
+          let sum = 0
+          // The warm key contributes most strongly in red.
+          for (let j = -5; j <= 5; j++) sum += data[4 * (x + 555 * (y + j))]
+          return sum / 11
+        }
+        for (let x = 161; x < 304; x++) {
+          const delta = column(x) - 0.5 * (column(x - 5) + column(x + 5))
+          peak = Math.max(peak, Math.abs(delta))
+          energy += delta * delta
+          count++
+        }
+      }
+      return [Math.sqrt(energy / count), peak]
+    }
+    function show(image, angle) {
+      const tile = document.createElement('figure'),
+        preview = document.createElement('canvas')
+      preview.width = patch.width
+      preview.height = patch.height
+      preview.getContext('2d').putImageData(image, 0, 0)
+      tile.append('Key ' + angle + '°', preview)
+      document.querySelector('main').append(tile)
+    }
+    async function run() {
+      await initial
+      const [key, ...rest] = rig.lights
+      let maxRms = 0,
+        maxPeak = 0
+      const n = 16
+      let first
+      for (let f = 0; f <= n * 2; f++) {
+        const offset = (f <= n ? f : n * 2 - f) - n / 2
+        const angle = key.azimuth + offset
+        portrait.update({ ...rig, lights: [{ ...key, azimuth: angle }, ...rest] })
+        portrait.flushEdit()
+        const image = capture()
+        if (!first) first = image
+        const [rms, peak] = bands(image)
+        maxRms = Math.max(maxRms, rms)
+        maxPeak = Math.max(maxPeak, peak)
+        if (f === 0 || f === n / 2 || f === n) {
+          show(image, angle)
+          summary.textContent +=
+            angle + '° · RMS ' + rms.toFixed(3) + ' · peak ' + peak.toFixed(2) + '\n'
+        }
+        if (f === 2 * n && !first.data.every((v, i) => v === image.data[i]))
+          throw Error('Different pixels on return')
+        if (f % 4 === 0) await new Promise(requestAnimationFrame)
+      }
+      if (maxRms < 0.05) throw Error('No shading detected')
+      output.textContent =
+        (maxRms < 1.45 && maxPeak < 5 ? 'PASS' : 'FAIL') +
+        ' · 33 frames · worst RMS ' +
+        maxRms.toFixed(3) +
+        ' · peak ' +
+        maxPeak.toFixed(2) +
+        ' · exact return'
+    }
+    run()
+      .catch((e) => (output.textContent = 'FAIL · ' + e.message))
+      .finally(() => portrait.dispose())
+  </script>
+</html>

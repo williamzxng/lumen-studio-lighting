@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Lumen · Lighting comparisons</title>
+  <style>
+    body {
+      margin: 0;
+      background: #141517;
+      color: #eef;
+      font: 14px system-ui;
+    }
+    main {
+      max-width: 1036px;
+      margin: 0 auto;
+      padding: 24px;
+    }
+    section {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    img,
+    canvas {
+      display: block;
+      width: 100%;
+      aspect-ratio: 1;
+      object-fit: contain;
+      margin-top: 12px;
+    }
+    h1 {
+      font-size: 19px;
+      margin: 0;
+      font-weight: 560;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 20px;
+    }
+    select {
+      color: #fff;
+      padding: 7px 15px;
+      background: #27292d;
+      border: 1px solid #454548;
+      border-radius: 7px;
+    }
+    output {
+      color: #ffb465;
+      margin-left: 8px;
+    }
+    p {
+      color: #aaa;
+      line-height: 1.45;
+      max-width: 88ch;
+    }
+    #results {
+      color: #eee;
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.6;
+      margin-top: 14px;
+    }
+    @media (max-width: 650px) {
+      main {
+        padding: 12px;
+      }
+      h1 {
+        font-size: 15px;
+      }
+      section {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <h1>Lighting comparison</h1>
+      <select aria-label="Lighting preset"></select>
+    </header>
+    <section>
+      <div>Blender Cycles · 96 samples<img alt="Cycles reference" /></div>
+      <div>
+        Lumen · Interactive relighting<output>Loading</output
+        ><canvas aria-label="Browser render"></canvas>
+      </div>
+    </section>
+    <div id="results"></div>
+    <p>
+      Both views use the same lens and lamp positions. Cycles shows the original 600k surface. Lumen uses
+      the museum scan with 1.92 million triangles, surface lighting, a plaster shader and extra contrast
+      after AgX. Scores include those differences.
+    </p>
+  </main>
+  <script type="module">
+    import { Portrait } from '../src/scene/Portrait.ts'
+    import { presets } from '../src/lighting.ts'
+    const selector = document.querySelector('select')
+    const canvas = document.querySelector('canvas')
+    const reference = document.querySelector('img')
+    const output = document.querySelector('output')
+    const rigs = presets.filter((p) => ['three', 'low', 'aqua'].includes(p.id))
+    for (const rig of rigs) selector.add(new Option(rig.name, rig.id))
+    const current = () => rigs.find((p) => p.id === selector.value)
+    const setImage = () => {
+      reference.src = './cycles/' + selector.value + '.jpg'
+    }
+    setImage()
+    const metrics = document.querySelector('#results')
+    async function measure() {
+      const rig = current()
+      await reference.decode()
+      if (current() !== rig) return
+      const width = 1024
+      const buffer = document.createElement('canvas')
+      buffer.width = buffer.height = width
+      const ctx = buffer.getContext('2d', { willReadFrequently: true })
+      const read = (img) => {
+        ctx.drawImage(img, 0, 0, width, width)
+        return ctx.getImageData(0, 0, width, width).data
+      }
+      const a = read(reference),
+        b = read(canvas)
+      // Fixed, matching regions in the square portrait. Negative bias is darker.
+      function compare(left, top, right, bottom) {
+        let error = 0,
+          bias = 0
+        const count = 3 * (bottom - top) * (right - left)
+        for (let y = top; y < bottom; y++)
+          for (let x = left; x < right; x++) {
+            const pixel = (y * width + x) * 4
+            for (let c = 0; c < 3; c++) {
+              const diff = b[pixel + c] - a[pixel + c]
+              error += Math.abs(diff)
+              bias += diff
+            }
+          }
+        return { mae: (error / count).toFixed(1), bias: (bias / count).toFixed(1) }
+      }
+      const all = compare(0, 0, width, width)
+      const face = compare(337, 260, 692, 596)
+      const plinth = compare(330, 962, 704, 1020)
+      const sweep = compare(10, 80, 224, 835)
+      metrics.innerText =
+        rig.name +
+        ' · Mean absolute RGB difference on a 0–255 scale · Full frame ' +
+        all.mae +
+        ' · Face crop ' +
+        face.mae +
+        '\nMean signed difference · Face ' +
+        face.bias +
+        ' · Background ' +
+        sweep.bias +
+        ' · Plinth ' +
+        plinth.bias
+    }
+    const portrait = new Portrait(canvas, current(), (state) => {
+      metrics.innerText = ''
+      if (state === 'ready') measure()
+      output.innerText = state === 'ready' ? 'Ready' : state === 'rendering' ? 'Refining…' : state
+    })
+    selector.onchange = () => {
+      metrics.innerText = ''
+      setImage()
+      portrait.update(current())
+    }
+  </script>
+</html>

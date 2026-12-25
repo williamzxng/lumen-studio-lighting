@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Temporal stability · Lumen</title>
+  <style>
+    body {
+      margin: 16px;
+      background: #151619;
+      color: #eee;
+      font: 14px/1.45 system-ui;
+    }
+    pre {
+      font: 13px/1.5 monospace;
+      white-space: pre-wrap;
+    }
+    canvas {
+      display: inline-block;
+      vertical-align: top;
+      width: 480px;
+      height: 600px;
+    }
+    #noise {
+      background: #08080a;
+    }
+  </style>
+  <output>Loading the HD surface…</output>
+  <pre></pre>
+  <canvas id="portrait"></canvas>
+  <canvas id="noise" aria-label="Motion compensated flicker map"></canvas>
+  <script type="module">
+    import * as T from 'three'
+    import { MeshBVH } from 'three-mesh-bvh'
+    import { presets } from '../src/lighting.ts'
+    import { Portrait } from '../src/scene/Portrait.ts'
+
+    const canvas = document.querySelector('#portrait'),
+      map = document.querySelector('#noise')
+    if (new URLSearchParams(location.search).has('desktop')) {
+      canvas.style.width = '768px'
+      canvas.style.height = '720px'
+    }
+    const status = document.querySelector('output'),
+      summary = document.querySelector('pre')
+    const byId = (id) => presets.find((p) => p.id === id)
+    let signal
+    const loaded = new Promise((r) => (signal = r))
+    const portrait = new Portrait(canvas, presets[0], (state) => {
+      if (state === 'ready') signal()
+      if (state === 'error') status.textContent = 'Load failed'
+    })
+    const next = (rig) =>
+      new Promise((r) => {
+        signal = r
+        portrait.update(rig)
+      })
+    await loaded
+    const geometry = portrait.detail
+    const bvh = new MeshBVH(geometry, { indirect: true })
+    const width = canvas.clientWidth,
+      height = canvas.clientHeight
+    const buffer = document.createElement('canvas')
+    buffer.width = width * 2
+    buffer.height = height * 2
+    map.width = width
+    map.height = height
+    const ctx = buffer.getContext('2d', { willReadFrequently: true })
+    const debug = map.getContext('2d')
+    const point = new T.Vector3()
+    // Register material points on the visible surface using the first
+    // pose's actual triangles. Skip silhouettes and the distant wall.
+    function register() {
+      const camera = portrait.camera
+      const ray = new T.Raycaster()
+      const modelToWorld = portrait.head.matrixWorld
+      const worldToModel = modelToWorld.clone().invert()
+      const points = []
+      for (let y = 5; y < height - 5; y += 4)
+        for (let x = 5; x < width - 5; x += 4) {
+          ray.setFromCamera(new T.Vector2((x / width) * 2 - 1, 1 - (y / height) * 2), camera)
+          ray.ray.applyMatrix4(worldToModel)
+          const hit = bvh.raycastFirst(ray.ray)
+          if (!hit || Math.abs(hit.face.normal.dot(ray.ray.direction)) < 0.48) continue
+          points.push({ pos: hit.point, x, y, errors: [] })
+        }
+      return points
+    }
+
+    // Follow the projected positions with a small area sample. This suppresses
+    // subpixel rounding and display dither. Every frame uses the same weights.
+    const rgb = (data, i) => data[i] * 0.2126 + data[i + 1] * 0.7152 + data[i + 2] * 0.0722
+    function sample(data, x, y) {
+      const left = Math.floor(x),
+        top = Math.floor(y)
+      const w = buffer.width
+      const u = x - left,
+        v = y - top
+      let sum = 0
+      for (let j = -1; j <= 1; j++)
+        for (let i = -1; i <= 1; i++) {
+          let a = 4 * ((top + j * 2) * w + left + i * 2)
+          let b = a + 4 * w
+          const luma =
+            (1 - v) * ((1 - u) * rgb(data, a) + u * rgb(data, a + 4)) +
+            v * ((1 - u) * rgb(data, b) + u * rgb(data, b + 4))
+          sum += luma * (i === 0 ? 2 : 1) * (j === 0 ? 2 : 1)
+        }
+      return sum / 16
+    }
+    // A sample following one surface may cross another during a turn. Test
+    // the 3 x 3 filter footprint for a depth discontinuity, using the scan
+    // itself. Keep every excursion in the totals, including occlusion edges.
+    const probe = new T.Raycaster()
+    function depthBreak(cell, { camera, model, inverse }) {
+      const spot = cell.pos.clone().applyMatrix4(model).project(camera)
+      for (const dy of [0, -2, 2]) {
+        for (const dx of [0, -2, 2]) {
+          probe.setFromCamera(new T.Vector2(spot.x + dx / width, spot.y - dy / height), camera)
+          probe.ray.applyMatrix4(inverse)
+          const hit = bvh.raycastFirst(probe.ray)
+          if (!hit || hit.point.distanceTo(cell.pos) > 0.01) return true
+        }
+      }
+      return false
+    }
+    async function measure(label, rig, change) {
+      status.textContent = 'Tracking ' + label
+      await next(change(rig, 0))
+      const points = register()
+      const poses = []
+      for (let frame = 0; frame < 25; frame++) {
+        if (frame) await next(change(rig, frame))
+        const model = portrait.head.matrixWorld.clone()
+        poses.push({ camera: portrait.camera.clone(), model, inverse: model.clone().invert() })
+        if (poses.length > 3) poses.shift()
+        ctx.drawImage(canvas, 0, 0, buffer.width, buffer.height)
+        const data = ctx.getImageData(0, 0, buffer.width, buffer.height).data
+        for (const cell of points) {
+          point.copy(cell.pos).applyMatrix4(portrait.head.matrixWorld).project(portrait.camera)
+          const x = (1 + point.x) * width - 0.5,
+            y = (1 - point.y) * height - 0.5
+          if (x < 4 || y < 4 || x >= width * 2 - 4 || y >= height * 2 - 4) {
+            cell.skip = true
+            continue
+          }
+          const luma = sample(data, x, y)
+          // Local midpoint residual vanishes for a steady linear intensity ramp.
+          if (frame >= 2) {
+            const residual = Math.abs((cell.older + luma) * 0.5 - cell.last)
+            cell.errors.push(residual)
+            if (residual > 3 && poses.some((pose) => depthBreak(cell, pose)))
+              cell.edges = (cell.edges || 0) + 1
+          }
+          cell.older = cell.last
+          cell.last = luma
+        }
+      }
+      const values = []
+      debug.fillStyle = '#08080a'
+      debug.fillRect(0, 0, width, height)
+      for (const p of points) {
+        if (p.skip) continue
+        values.push(...p.errors)
+        const peak = Math.max(...p.errors)
+        debug.fillStyle =
+          'rgb(' +
+          Math.min(255, peak * 74) +
+          ' ' +
+          Math.min(255, peak * 26) +
+          ' ' +
+          Math.min(255, peak * 14) +
+          ')'
+        debug.fillRect(p.x - 2, p.y - 2, 4, 4)
+      }
+      values.sort((a, b) => a - b)
+      const stats = [0.5, 0.95, 0.99, 0.999]
+        .map((q) => values[Math.floor(q * values.length)]?.toFixed(3))
+        .join('  ')
+      const extreme = values.filter((v) => v > 3).length
+      const edges = points.reduce((n, p) => n + (p.skip ? 0 : p.edges || 0), 0)
+      const row =
+        label.padEnd(18) +
+        ' ' +
+        stats +
+        '   >3: ' +
+        extreme +
+        ' / ' +
+        values.length +
+        '   at depth breaks: ' +
+        edges
+      summary.textContent += row + '\n'
+      if (values.length < 20000 || !Number.isFinite(values.at(-1))) throw Error('Invalid track')
+    }
+    const key = (rig, n) => ({
+      ...rig,
+      lights: [{ ...rig.lights[0], azimuth: rig.lights[0].azimuth + n * 0.12 }, ...rig.lights.slice(1)],
+    })
+    const turn = (rig, n) => ({ ...rig, turn: rig.turn + n * 0.12 })
+    const zoom = (rig, n) => ({ ...rig, zoom: rig.zoom + n * 0.17 })
+    summary.textContent =
+      'Midpoint residual in display luma (0–255), p50, p95, p99, p99.9 and excursions\n'
+    await measure('Three-point key', byId('three'), key)
+    await measure('Three-point turn', byId('three'), turn)
+    await measure('Three-point zoom', byId('three'), zoom)
+    await measure('Hard key', byId('hard'), key)
+    await measure('Hard turn', byId('hard'), turn)
+    await measure('Close-up turn', { ...byId('three'), zoom: 170 }, turn)
+    await measure('Gels turn', byId('aqua'), turn)
+    status.textContent = 'Done · 25 frames per test · motion-compensated luma'
+  </script>
+</html>

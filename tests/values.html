@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Monochrome export values · Lumen</title>
+  <style>
+    body {
+      background: #17181c;
+      color: #eff0f2;
+      font: 15px/1.5 system-ui;
+      margin: 24px;
+    }
+    canvas,
+    img {
+      width: 192px;
+      height: 220px;
+    }
+    output {
+      display: block;
+      color: #ffcb84;
+      margin-bottom: 15px;
+    }
+    img {
+      margin-left: 4px;
+    }
+  </style>
+  <output>Loading the colour portrait…</output>
+  <canvas></canvas>
+  <pre></pre>
+  <script type="module">
+    import { Portrait } from '../src/scene/Portrait.ts'
+    import { presets, neutralRig, shotRig } from '../src/lighting.ts'
+    const canvas = document.querySelector('canvas'),
+      out = document.querySelector('output'),
+      log = document.querySelector('pre')
+    const aqua = presets.find((p) => p.id === 'aqua')
+    const rig = shotRig({ ...aqua, cameraAngle: 31, sceneTurn: 46, exposure: -0.38, zoom: 124 })
+    const mono = neutralRig(rig)
+    let resolve, reject
+    const next = () =>
+      new Promise((ok, no) => {
+        resolve = ok
+        reject = no
+      })
+    const loaded = next()
+    const portrait = new Portrait(canvas, rig, (state) => {
+      if (state === 'ready') resolve()
+      if (state === 'error') reject(Error('WebGL failed'))
+    })
+    const linear = Array.from({ length: 256 }, (_, i) => {
+      const v = i / 255
+      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+    })
+    function read(source) {
+      const copy = document.createElement('canvas')
+      const w = (copy.width = canvas.width),
+        h = (copy.height = canvas.height)
+      const ctx = copy.getContext('2d')
+      ctx.drawImage(source, 0, 0)
+      return ctx.getImageData(0, 0, w, h).data
+    }
+    async function png(trace, label) {
+      const blob = await new Promise((r) => portrait.capturePNG(trace, r))
+      if (!blob) throw Error('Missing export ' + label)
+      const img = new Image()
+      img.src = URL.createObjectURL(blob)
+      img.alt = label
+      await img.decode()
+      URL.revokeObjectURL(img.src)
+      document.body.append(img)
+      return read(img)
+    }
+    function check(colour, grey, label) {
+      let max = 0,
+        total = 0,
+        saturation = 0
+      for (let i = 0; i < grey.length; i += 4) {
+        if (grey[i] !== grey[i + 1] || grey[i] !== grey[i + 2]) throw Error(label + ' has colour')
+        saturation = Math.max(saturation, Math.abs(colour[i] - colour[i + 2]))
+        const y =
+          0.2126 * linear[colour[i]] + 0.7152 * linear[colour[i + 1]] + 0.0722 * linear[colour[i + 2]]
+        const v = y <= 0.0031308 ? 12.92 * y : 1.055 * y ** (1 / 2.4) - 0.055
+        const delta = Math.abs(Math.round(255 * v) - grey[i])
+        total += delta
+        max = Math.max(delta, max)
+      }
+      if (saturation < 60 || max > 1) throw Error(label + ' chroma ' + saturation + ' max error ' + max)
+      log.textContent +=
+        label +
+        ' · ' +
+        grey.length / 4 +
+        ' pixels · max ' +
+        max +
+        '/255 · mean ' +
+        ((4 * total) / grey.length).toFixed(3) +
+        '\n'
+    }
+    async function run() {
+      await loaded
+      if (!portrait.supportsTracing) throw Error('HD trace unavailable')
+      const colour = await png(false, 'Colour')
+      portrait.update(mono)
+      const grey = await png(false, 'Monochrome')
+      check(colour, grey, 'Quick PNG')
+      const source = portrait.capturePreview(rig, read)
+      check(source, read(canvas), 'Saved look and restored editor')
+      out.textContent = 'Tracing the edited portrait…'
+      const ready = next()
+      portrait.prepareExport((n) => (out.textContent = 'Tracing · ' + n + '%'))
+      await ready
+      const print = await png(true, 'Monochrome trace')
+      portrait.update(rig)
+      if (!portrait.exportReady) throw Error('Colour switch invalidated the light transport')
+      const original = await png(true, 'Colour trace')
+      check(original, print, '48-sample PNG')
+      if (!read(canvas).every((v, i) => v === colour[i])) throw Error('Changed on return to colour')
+      // Switch while a light move is queued. The display must show the last edit
+      // immediately. A separate draw on release would display the wrong mix.
+      const edit = { ...rig, lights: [{ ...rig.lights[0], azimuth: 32 }, ...rig.lights.slice(1)] }
+      portrait.update(edit)
+      portrait.update(neutralRig(edit))
+      const moved = read(canvas)
+      if (!moved.some((v, i) => Math.abs(v - grey[i]) > 36)) throw Error('Ignored a queued edit')
+      portrait.update(edit)
+      check(read(canvas), moved, 'Queued edit')
+      portrait.update(edit, false)
+      portrait.flushEdit()
+      const quick = read(canvas)
+      portrait.update(neutralRig(edit), false)
+      check(quick, read(canvas), 'Preview mode')
+      portrait.update(edit, false)
+      if (!read(canvas).every((v, i) => v === quick[i])) throw Error('Preview changed on return')
+      out.textContent = 'PASS · All values matched · original colour restored'
+    }
+    run()
+      .catch((e) => (out.textContent = 'FAIL · ' + e.message))
+      .finally(() => portrait.dispose())
+  </script>
+</html>

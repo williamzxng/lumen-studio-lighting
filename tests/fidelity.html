@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>HD and path-traced image comparison · Lumen</title>
+  <style>
+    body {
+      margin: 14px;
+      background: #191a1f;
+      color: #e9ebef;
+      font: 14px/1.4 system-ui;
+    }
+    label,
+    output {
+      margin-right: 1em;
+    }
+    button,
+    select {
+      font: inherit;
+      padding: 4px 10px;
+    }
+    section {
+      display: flex;
+      gap: 14px;
+      margin-block: 8px;
+    }
+    canvas {
+      display: block;
+    }
+    #main,
+    #trace {
+      width: 480px;
+      height: 540px;
+    }
+    small {
+      color: #aaa;
+    }
+  </style>
+  <label
+    >Lighting
+    <select></select
+  ></label>
+  <button disabled>Render pair</button>
+  <output>Loading…</output>
+  <section>
+    <div>Real time<canvas id="main"></canvas></div>
+    <div>48-sample PNG<canvas id="trace"></canvas></div>
+  </section>
+  <small
+    >Unscaled crops at the native film resolution. Left is interactive. Right is the exported PNG.</small
+  >
+  <section>
+    <canvas id="left" width="598" height="472"></canvas>
+    <canvas id="right" width="598" height="472"></canvas>
+  </section>
+  <script type="module">
+    import { Portrait } from '../src/scene/Portrait'
+    import { presets } from '../src/lighting'
+    const pedestal = new URLSearchParams(location.search).get('detail') === 'pedestal'
+    const select = document.querySelector('select')
+    const button = document.querySelector('button')
+    const status = document.querySelector('output')
+    for (const p of presets) select.add(new Option(p.name, p.id))
+    select.value = new URLSearchParams(location.search).get('id') || presets[0].id
+    if (!select.value) select.selectedIndex = 0
+    const canvas = document.querySelector('#main'),
+      final = document.querySelector('#trace')
+    const ctx = (c) => c.getContext('2d', { willReadFrequently: true })
+    let ready
+    const next = () => new Promise((r) => (ready = r))
+    const first = next()
+    const portrait = new Portrait(canvas, presets[0], (state) => {
+      if (state === 'ready') ready()
+      if (state === 'error') status.textContent = 'Failed to load portrait'
+    })
+    await first
+    async function render() {
+      button.disabled = true
+      select.disabled = true
+      const rig = presets.find((p) => p.id === select.value)
+      const displayed = next()
+      portrait.update({ ...rig, zoom: pedestal ? 69 : 158, lights: [...rig.lights] })
+      await displayed
+      const { width: w, height: h } = canvas
+      final.width = w
+      final.height = h
+      const crop = (source, target) => {
+        const dest = document.querySelector(target)
+        ctx(dest).drawImage(
+          source,
+          Math.round((w - dest.width) * 0.49),
+          Math.round((h - dest.height) * (pedestal ? 1 : 0.377)),
+          dest.width,
+          dest.height,
+          0,
+          0,
+          dest.width,
+          dest.height,
+        )
+      }
+      crop(canvas, '#left')
+      status.textContent = 'Preparing full scan…'
+      const rendered = next()
+      const start = performance.now()
+      portrait.prepareExport((n) => (status.textContent = 'Rendering ' + n + '%'))
+      await rendered
+      const blob = await new Promise((r) => portrait.capturePNG(true, r))
+      if (!blob) throw Error('No PNG')
+      const image = await createImageBitmap(blob)
+      if (image.width !== w || image.height !== h) throw Error('Image dimensions changed')
+      ctx(final).drawImage(image, 0, 0)
+      image.close()
+      crop(final, '#right')
+      const data = (id) => ctx(document.querySelector(id)).getImageData(0, 0, 598, 472).data
+      function measure(bytes) {
+        const lum = (i) => bytes[i] * 0.2126 + bytes[i + 1] * 0.7152 + bytes[i + 2] * 0.0722
+        const luma = [],
+          edge = []
+        for (let y = 1; y < 471; y++)
+          for (let x = 1; x < 597; x++) {
+            const i = (y * 598 + x) * 4
+            const a = lum(i)
+            luma.push(a)
+            edge.push(Math.abs(a - (lum(i - 4) + lum(i + 4) + lum(i - 2392) + lum(i + 2392)) * 0.25))
+          }
+        return { luma, edge }
+      }
+      const mean = (arr) => arr.reduce((a, b) => a + b, 0) / arr.length
+      const a = measure(data('#left')),
+        b = measure(data('#right'))
+      const delta = mean(a.luma.map((v, i) => Math.abs(v - b.luma[i])))
+      const elapsed = ((performance.now() - start) / 1000).toFixed(2)
+      status.textContent =
+        'Done · ' +
+        w +
+        ' × ' +
+        h +
+        ' · ' +
+        elapsed +
+        's · crop luma ' +
+        mean(a.luma).toFixed(1) +
+        ' / ' +
+        mean(b.luma).toFixed(1) +
+        ' · absolute difference ' +
+        delta.toFixed(2) +
+        ' · high pass ' +
+        mean(a.edge).toFixed(2) +
+        ' / ' +
+        mean(b.edge).toFixed(2)
+      button.disabled = false
+      select.disabled = false
+    }
+    button.addEventListener('click', () =>
+      render().catch((e) => {
+        status.textContent = 'Failed · ' + e
+      }),
+    )
+    await render()
+  </script>
+</html>

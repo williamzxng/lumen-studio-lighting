@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="UTF-8" />
+  <title>Lighting motion and pause checks</title>
+  <style>
+    body {
+      background: #1b1b1b;
+      color: white;
+      font: 15px system-ui;
+    }
+    output {
+      white-space: pre-line;
+      display: block;
+    }
+    section {
+      display: flex;
+      align-items: flex-start;
+    }
+    #portrait {
+      width: 679px;
+      height: 955px;
+      flex: none;
+    }
+    #studio {
+      width: 450px;
+      height: 685px;
+      flex: none;
+    }
+    #markers {
+      display: none;
+    }
+  </style>
+  <output>Loading…</output>
+  <section><canvas id="portrait"></canvas><canvas id="studio"></canvas></section>
+  <div id="markers"></div>
+  <script type="module">
+    import { Portrait } from '../src/scene/Portrait.ts'
+    import { Studio } from '../src/scene/Studio.ts'
+    import { presets, modifier } from '../src/lighting.ts'
+
+    const output = document.querySelector('output')
+    const canvas = document.querySelector('#portrait')
+    const rig = presets[0]
+    const studio = new Studio(document.querySelector('#studio'), document.querySelector('#markers'), {
+      select() {},
+      move() {},
+      release() {},
+    })
+    let start,
+      frames = 0
+    const loaded = new Promise((resolve) => (start = resolve))
+    const portrait = new Portrait(canvas, rig, (state) => {
+      if (state === 'error') output.textContent = 'Failed to load'
+      if (state === 'live' || state === 'ready') frames++
+      if (state === 'ready') start()
+    })
+    const raf = () => new Promise(requestAnimationFrame)
+    const key = (n) => ({
+      ...rig,
+      lights: [{ ...rig.lights[0], azimuth: -56 + n }, ...rig.lights.slice(1)],
+    })
+    const turn = (n) => ({ ...rig, turn: rig.turn + n })
+    const zoom = (n) => ({ ...rig, zoom: rig.zoom + n })
+    function render(next) {
+      studio.update(next, next.lights[0].id)
+      portrait.update(next)
+    }
+    await loaded
+    const gl = canvas.getContext('webgl2')
+    function read(size = 1) {
+      const bytes = new Uint8Array(4 * size * size)
+      gl.readPixels(
+        (canvas.width - size) >> 1,
+        (canvas.height - size) >> 1,
+        size,
+        size,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        bytes,
+      )
+      if (gl.getError() || !bytes.subarray(0, 3).some((v) => v)) throw Error('Blank frame')
+      return bytes
+    }
+    read()
+    output.textContent = canvas.width + ' × ' + canvas.height
+    const checks = []
+    // Some pointer events arrive just after a vsync. A one-frame gap
+    // should never generate a second version of a pose.
+    for (const scene of [key(14.7), turn(18.67), zoom(29.5), key(14.7)]) {
+      const before = frames
+      render(scene)
+      await raf()
+      const moving = read(256)
+      for (let j = 0; j < 5; j++) await raf()
+      const paused = read(256)
+      checks.push({ count: frames - before, moving, paused })
+    }
+    const diff = (a, b) => a.reduce((sum, v, i) => sum + Number(v !== b[i]), 0)
+    const changes = checks.reduce((sum, c) => sum + diff(c.moving, c.paused), 0)
+    const repeated = diff(checks[0].paused, checks.at(-1).paused)
+    const stable =
+      checks.every((c) => c.count === 1) &&
+      changes === 0 &&
+      repeated === 0 &&
+      diff(checks[0].paused, checks[1].paused) > 100
+    output.textContent +=
+      ' · ' +
+      (stable ? 'PASS' : 'FAIL') +
+      ' · draws per pose ' +
+      checks.map((c) => c.count) +
+      ' · changed bytes on pause ' +
+      changes +
+      ' · repeat ' +
+      repeated
+    // Benchmark uninterrupted input separately. Include GPU completion
+    // in elapsed time without forcing synchronous reads during the drag.
+    const cover = presets.find((p) => p.id === 'cover')
+    const sixLights = [...cover.lights, modifier('Reflector', 6, cover.lights[0])]
+    const six = (n) => ({ ...cover, lights: sixLights, turn: cover.turn + n })
+    const hard = presets.find((p) => p.id === 'hard')
+    const spots = Array.from({ length: 6 }, (_, i) => ({
+      ...hard.lights[0],
+      id: 'spot-' + i,
+      name: 'Spot ' + (i + 1),
+      azimuth: -160 + i * 56,
+      height: 1.55 + 0.125 * i,
+      power: 43,
+    }))
+    const sixFresnels = (n) => ({ ...hard, lights: spots, turn: hard.turn + n })
+    for (const change of [key, turn, zoom, six, sixFresnels]) {
+      for (let k = 0; k < 8; k++) {
+        render(change(k / 2))
+        await raf()
+      }
+      read()
+      const before = frames
+      const count = 60
+      const times = [await raf()]
+      for (let k = 1; k <= count; k++) {
+        render(change(4 + k * 0.48))
+        times.push(await raf())
+      }
+      read()
+      const elapsed = performance.now() - times[0]
+      const gaps = times
+        .slice(1)
+        .map((t, i) => t - times[i])
+        .sort((a, b) => a - b)
+      output.textContent +=
+        '\n' +
+        change.name +
+        ' · ' +
+        (frames - before) +
+        ' draws / ' +
+        count +
+        ' inputs · ' +
+        ((count * 1000) / elapsed).toFixed(1) +
+        ' fps · p95 ' +
+        gaps[Math.ceil(count * 0.95) - 1].toFixed(1) +
+        ' ms · max ' +
+        gaps.at(-1).toFixed(1) +
+        ' ms'
+    }
+    render(rig)
+    await raf()
+    read()
+    output.textContent += ' · Done'
+  </script>
+</html>

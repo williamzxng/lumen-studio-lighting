@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Continuous light sweep · Lumen</title>
+  <style>
+    body {
+      margin: 20px;
+      background: #151619;
+      color: #eee;
+      font: 14px system-ui;
+    }
+    section {
+      display: flex;
+      gap: 16px;
+      margin-top: 12px;
+    }
+    canvas {
+      width: 512px;
+      height: 588px;
+      flex: none;
+    }
+    #strip {
+      height: 570px;
+    }
+    output,
+    pre {
+      display: block;
+      white-space: pre-line;
+    }
+  </style>
+  <output>Loading the portrait…</output>
+  <section>
+    <canvas id="view" aria-label="Moving lamp test"></canvas>
+    <canvas id="strip" aria-label="Light motion over the brow, eye and cheek"></canvas>
+  </section>
+  <pre></pre>
+  <script type="module">
+    import { Portrait } from '../src/scene/Portrait'
+    import { presets } from '../src/lighting'
+    const status = document.querySelector('output'),
+      results = document.querySelector('pre')
+    const canvas = document.querySelector('#view'),
+      strip = document.querySelector('#strip')
+    const ctx = strip.getContext('2d', { willReadFrequently: true })
+    const byId = (id) => presets.find((p) => p.id === id)
+    let signal
+    const wait = () => new Promise((resolve) => (signal = resolve))
+    const initial = wait()
+    const portrait = new Portrait(canvas, presets[0], (state) => {
+      if (state === 'error') status.textContent = 'Renderer failed'
+      if (state === 'ready') signal()
+    })
+    await initial
+    const count = 180
+    strip.width = 512
+    strip.height = 570
+    const lines = [0.272, 0.409, 0.627]
+    const row = 190
+    async function sequence(id) {
+      const rig = byId(id)
+      ctx.fillStyle = '#151619'
+      ctx.fillRect(0, 0, strip.width, strip.height)
+      const source = rig.lights[0]
+      for (let f = 0; f < count; f++) {
+        const angle = (f - (count - 1) / 2) * 0.36 + source.azimuth
+        const done = wait()
+        portrait.update({
+          ...rig,
+          lights: [{ ...source, azimuth: angle }, ...rig.lights.slice(1)],
+          zoom: 160,
+        })
+        await done
+        for (const [i, y] of lines.entries()) {
+          // Each row is a new light position. Stable edges follow smooth paths.
+          ctx.drawImage(
+            canvas,
+            0,
+            Math.round(canvas.height * y),
+            canvas.width,
+            3,
+            0,
+            row * i + f,
+            512,
+            1,
+          )
+        }
+        if (f % 10 === 0) status.textContent = rig.name + ' · ' + (f + 1) + ' of ' + count
+      }
+      let val = [],
+        peaks = []
+      for (let i = 0; i < lines.length; i++) {
+        const raw = ctx.getImageData(0, i * row, 512, count).data
+        const y = (n) => 0.2126 * raw[n] + 0.7152 * raw[n + 1] + 0.0722 * raw[n + 2]
+        for (let j = 1; j < count - 1; j++)
+          for (let x = 0; x < 512; x++) {
+            const k = 4 * (j * 512 + x)
+            const a = y(k - 2048),
+              b = y(k),
+              c = y(k + 2048)
+            // Energy reversal ignores even the strongest monotonic shadow crossing.
+            const peak = Math.max(0, Math.abs(b - (a + c) * 0.5) - Math.abs(a - c) * 0.5)
+            if (peak > 3) peaks.push({ row: i, frame: j, x, peak })
+            val.push(peak)
+          }
+      }
+      val.sort((a, b) => a - b)
+      peaks.sort((a, b) => b.peak - a.peak)
+      const q = (n) => val[Math.floor(n * val.length)].toFixed(3)
+      results.textContent +=
+        rig.name +
+        ' · p99.9 ' +
+        q(0.999) +
+        ' · largest ' +
+        val.at(-1).toFixed(2) +
+        ' · reversals > 3 ' +
+        peaks.length +
+        ' / ' +
+        val.length +
+        (peaks.length ? ' · x,y,f ' + [peaks[0].x, peaks[0].row, peaks[0].frame].join(',') : '') +
+        '\n'
+    }
+    await sequence('three')
+    await sequence('hard')
+    status.textContent =
+      'Done · 180 positions per light · forehead, eye and cheek scanlines · display luma (0–255)'
+  </script>
+</html>

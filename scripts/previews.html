@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Render the Lumen gallery</title>
+  <style>
+    body {
+      margin: 24px;
+      background: #17181c;
+      color: #eee;
+      font: 15px/1.5 system-ui;
+    }
+    button,
+    a {
+      color: inherit;
+      background: #35373f;
+      font: inherit;
+      padding: 0.45em 0.8em;
+      border: 0;
+      border-radius: 6px;
+      text-decoration: none;
+    }
+    button:disabled {
+      opacity: 0.5;
+    }
+    output {
+      margin-left: 0.75em;
+    }
+    section {
+      margin-top: 1em;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(134px, 1fr));
+      gap: 10px;
+    }
+    img {
+      display: block;
+      width: 100%;
+    }
+    figure {
+      margin: 0;
+    }
+    canvas {
+      position: absolute;
+      left: -2000px;
+      width: 680px;
+      height: 600px;
+    }
+  </style>
+  <button disabled>Render gallery</button>
+  <a hidden download="lumen-previews.zip">Save ZIP</a>
+  <output>Loading the scan…</output>
+  <canvas></canvas>
+  <section></section>
+  <script type="module">
+    import { zipSync } from 'three/addons/libs/fflate.module.js'
+    import { Portrait } from '../src/scene/Portrait'
+    import { presets, neutralRig } from '../src/lighting'
+    const canvas = document.querySelector('canvas')
+    const status = document.querySelector('output'),
+      save = document.querySelector('a')
+    const sheet = document.querySelector('section'),
+      button = document.querySelector('button')
+    const thumb = document.createElement('canvas')
+    thumb.width = 340
+    thumb.height = 300
+    const ctx = thumb.getContext('2d')
+    ctx.imageSmoothingEnabled = true
+    ctx.imageSmoothingQuality = 'high'
+    let visible
+    const next = () =>
+      new Promise((resolve) => {
+        visible = resolve
+      })
+    const loaded = next()
+    const portrait = new Portrait(canvas, presets[0], (state) => {
+      if (state === 'ready') visible()
+      if (state === 'live' || state === 'error') status.textContent = 'The full HD renderer is required.'
+    })
+    await loaded
+    status.textContent =
+      presets.length + ' colour looks, ' + presets.length + ' neutral variants and 3 example images'
+    button.disabled = false
+
+    async function render() {
+      button.disabled = true
+      const files = {}
+      async function pose(p, zoom) {
+        const ready = next()
+        portrait.update({ ...p, zoom, lights: [...p.lights] })
+        await ready
+      }
+      for (const mode of ['looks', 'neutral']) {
+        for (const p of presets) {
+          status.textContent = 'Rendering ' + mode + ' · ' + p.name
+          await pose(mode === 'neutral' ? neutralRig(p) : p, 104)
+          ctx.drawImage(canvas, 0, 0, 340, 300)
+          const bytes = await new Promise((resolve) => thumb.toBlob(resolve, 'image/jpeg', 0.94))
+          files[mode + '/' + p.id + '.jpg'] = new Uint8Array(await bytes.arrayBuffer())
+          const tile = document.createElement('figure')
+          const image = new Image()
+          image.src = URL.createObjectURL(bytes)
+          image.alt = p.name
+          image.onload = () => URL.revokeObjectURL(image.src)
+          tile.append(image, p.name)
+          sheet.append(tile)
+        }
+      }
+      status.textContent = 'Rendering example portraits…'
+      canvas.style.width = '768px'
+      canvas.style.height = '720px'
+      await new Promise(requestAnimationFrame)
+      await new Promise(requestAnimationFrame)
+      for (const [name, id, zoom] of [
+        ['david-hd', 'three', 100],
+        ['david-close-up', 'three', 170],
+        ['red-aqua-hd', 'aqua', 108],
+      ]) {
+        await pose(
+          presets.find((p) => p.id === id),
+          zoom,
+        )
+        const bytes = await new Promise((resolve) => portrait.capturePNG(false, resolve))
+        files['examples/' + name + '.png'] = new Uint8Array(await bytes.arrayBuffer())
+      }
+      portrait.dispose()
+      const archive = new Blob([zipSync(files, { level: 0 })], { type: 'application/zip' })
+      save.href = URL.createObjectURL(archive)
+      save.hidden = false
+      status.textContent = 'Ready · ' + Object.keys(files).length + ' files'
+    }
+    button.addEventListener('click', () =>
+      render().catch((e) => {
+        status.textContent = 'Failed · ' + e
+      }),
+    )
+  </script>
+</html>

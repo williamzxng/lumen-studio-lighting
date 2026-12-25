@@ -1,0 +1,434 @@
+[
+  {
+    "name": "01-Silver",
+    "rig": {
+      "turn": 90,
+      "zoom": 154,
+      "sweep": "#8295a4",
+      "exposure": -0.03,
+      "sceneTurn": 0,
+      "cameraAngle": 0,
+      "monochrome": false,
+      "lights": [
+        {
+          "id": "lamp0",
+          "name": "Key",
+          "type": "Fresnel",
+          "azimuth": -6,
+          "height": 2.07,
+          "distance": 1.75,
+          "power": 111,
+          "color": "#c4e6ff",
+          "size": 4,
+          "aim": "Face",
+          "on": true,
+          "beam": 52
+        },
+        {
+          "id": "lamp1",
+          "name": "Flag",
+          "type": "Black flag",
+          "azimuth": -21,
+          "height": 1.63,
+          "distance": 0.57,
+          "power": 90,
+          "color": "#111111",
+          "size": 48,
+          "aim": "Face",
+          "on": true,
+          "beam": 48
+        },
+        {
+          "id": "lamp2",
+          "name": "Flag",
+          "type": "Black flag",
+          "azimuth": 26,
+          "height": 1.63,
+          "distance": 0.56,
+          "power": 90,
+          "color": "#111111",
+          "size": 48,
+          "aim": "Face",
+          "on": true,
+          "beam": 48
+        },
+        {
+          "id": "lamp3",
+          "name": "Edge",
+          "type": "Stripbox",
+          "azimuth": -140,
+          "height": 2.12,
+          "distance": 1.16,
+          "power": 125,
+          "color": "#ffffff",
+          "size": 76,
+          "aim": "Face",
+          "on": true,
+          "beam": 48
+        },
+        {
+          "id": "lamp4",
+          "name": "Softbox",
+          "type": "Softbox",
+          "azimuth": 79,
+          "height": 2.05,
+          "distance": 1.2,
+          "power": 13,
+          "color": "#cbd8f1",
+          "size": 120,
+          "aim": "Face",
+          "on": true,
+          "beam": 48
+        },
+        {
+          "id": "lamp5",
+          "name": "Sweep",
+          "type": "Fresnel",
+          "azimuth": 174,
+          "height": 1.75,
+          "distance": 1.22,
+          "power": 149,
+          "color": "#e3f3ff",
+          "size": 12,
+          "aim": "Backdrop",
+          "on": true,
+          "beam": 105
+        }
+      ]
+    },
+    "source": [
+      2592,
+      2220
+    ],
+    "frame": {
+      "width": 2290,
+      "height": 1832,
+      "left": 291,
+      "top": 157
+    }
+  },
+  {
+    "name": "02-Shutters",
+    "rig": {
+      "turn": 27,
+      "zoom": 166,
+      "sweep": "#424245",
+      "exposure": -0.17,
+      "sceneTurn": 0,
+      "cameraAngle": 0,
+      "monochrome": false,
+      "lights": [
+        {
+          "id": "lamp0",
+          "name": "Key",
+          "type": "Fresnel",
+          "azimuth": -36,
+          "height": 1.58,
+          "distance": 1.78,
+          "power": 53,
+          "color": "#ffd29f",
+          "size": 4,
+          "aim": "Face",
+          "on": true,
+          "beam": 42
+        },
+        {
+          "id": "lamp1",
+          "name": "Key",
+          "type": "Fresnel",
+          "azimuth": -36,
+          "height": 1.77,
+          "distance": 1.78,
+          "power": 122,
+          "color": "#ffc084",
+          "size": 4,
+          "aim": "Face",
+          "on": true,
+          "beam": 42
+        },
+        {
+          "id": "lamp2",
+          "name": "Key",
+          "type": "Fresnel",
+          "azimuth": -36,
+          "height": 1.96,
+          "distance": 1.78,
+          "power": 78,
+          "color": "#ffcd92",
+          "size": 4,
+          "aim": "Face",
+          "on": true,
+          "beam": 42
+        },
+        {
+          "id": "lamp3",
+          "name": "Flag",
+          "type": "Black flag",
+          "azimuth": -29,
+          "height": 1.33,
+          "distance": 0.62,
+          "power": 90,
+          "color": "#111111",
+          "size": 45,
+          "aim": "Face",
+          "on": true,
+          "beam": 48
+        },
+        {
+          "id": "lamp4",
+          "name": "Flag",
+          "type": "Black flag",
+          "azimuth": -29,
+          "height": 1.78,
+          "distance": 0.62,
+          "power": 90,
+          "color": "#111111",
+          "size": 45,
+          "aim": "Face",
+          "on": true,
+          "beam": 48
+        },
+        {
+          "id": "lamp5",
+          "name": "Softbox",
+          "type": "Softbox",
+          "azimuth": 79,
+          "height": 2.15,
+          "distance": 1.2,
+          "power": 21,
+          "color": "#dfe8ff",
+          "size": 100,
+          "aim": "Face",
+          "on": true,
+          "beam": 48
+        }
+      ]
+    },
+    "source": [
+      2430,
+      2370
+    ],
+    "frame": {
+      "width": 2290,
+      "height": 1832,
+      "left": 0,
+      "top": 242
+    }
+  },
+  {
+    "name": "03-Halo",
+    "rig": {
+      "turn": 64,
+      "zoom": 84,
+      "sweep": "#b09a7f",
+      "exposure": -0.16,
+      "sceneTurn": 4,
+      "cameraAngle": 0,
+      "monochrome": false,
+      "lights": [
+        {
+          "id": "lamp0",
+          "name": "Key",
+          "type": "Fresnel",
+          "azimuth": 52,
+          "height": 1.76,
+          "distance": 1.64,
+          "power": 113,
+          "color": "#ffd598",
+          "size": 4,
+          "aim": "Face",
+          "on": true,
+          "beam": 29
+        },
+        {
+          "id": "lamp1",
+          "name": "Flag",
+          "type": "Black flag",
+          "azimuth": 39,
+          "height": 1.33,
+          "distance": 0.6,
+          "power": 90,
+          "color": "#111111",
+          "size": 46,
+          "aim": "Face",
+          "on": true,
+          "beam": 48
+        },
+        {
+          "id": "lamp2",
+          "name": "Flag",
+          "type": "Black flag",
+          "azimuth": 39,
+          "height": 1.79,
+          "distance": 0.6,
+          "power": 90,
+          "color": "#111111",
+          "size": 46,
+          "aim": "Face",
+          "on": true,
+          "beam": 48
+        },
+        {
+          "id": "lamp3",
+          "name": "Sweep",
+          "type": "Fresnel",
+          "azimuth": 176,
+          "height": 1.35,
+          "distance": 1.03,
+          "power": 173,
+          "color": "#fff0d9",
+          "size": 5,
+          "aim": "Backdrop",
+          "on": true,
+          "beam": 51
+        },
+        {
+          "id": "lamp4",
+          "name": "Edge",
+          "type": "Stripbox",
+          "azimuth": -137,
+          "height": 2.19,
+          "distance": 1.19,
+          "power": 102,
+          "color": "#ede8de",
+          "size": 86,
+          "aim": "Face",
+          "on": true,
+          "beam": 48
+        },
+        {
+          "id": "lamp5",
+          "name": "Softbox",
+          "type": "Softbox",
+          "azimuth": -63,
+          "height": 1.88,
+          "distance": 1.2,
+          "power": 7,
+          "color": "#cad1e1",
+          "size": 110,
+          "aim": "Face",
+          "on": true,
+          "beam": 48
+        }
+      ]
+    },
+    "source": [
+      2646,
+      2172
+    ],
+    "frame": {
+      "width": 2330,
+      "height": 1864,
+      "left": 187,
+      "top": 145
+    }
+  },
+  {
+    "name": "04-Moonbeam",
+    "rig": {
+      "turn": -17,
+      "zoom": 157,
+      "sweep": "#565f66",
+      "exposure": 1.65,
+      "sceneTurn": 0,
+      "cameraAngle": 0,
+      "monochrome": false,
+      "lights": [
+        {
+          "id": "lamp0",
+          "name": "Key",
+          "type": "Fresnel",
+          "azimuth": -61,
+          "height": 1.03,
+          "distance": 1.43,
+          "power": 21,
+          "color": "#e1edff",
+          "size": 4,
+          "aim": "Face",
+          "on": true,
+          "beam": 23
+        },
+        {
+          "id": "lamp1",
+          "name": "Flag",
+          "type": "Black flag",
+          "azimuth": -59,
+          "height": 1.08,
+          "distance": 0.6,
+          "power": 90,
+          "color": "#111111",
+          "size": 46,
+          "aim": "Face",
+          "on": true,
+          "beam": 48
+        },
+        {
+          "id": "lamp2",
+          "name": "Flag",
+          "type": "Black flag",
+          "azimuth": -59,
+          "height": 1.56,
+          "distance": 0.6,
+          "power": 90,
+          "color": "#111111",
+          "size": 46,
+          "aim": "Face",
+          "on": true,
+          "beam": 48
+        },
+        {
+          "id": "lamp3",
+          "name": "Sweep",
+          "type": "Fresnel",
+          "azimuth": -113,
+          "height": 2.84,
+          "distance": 1.1,
+          "power": 200,
+          "color": "#deedff",
+          "size": 6,
+          "aim": "Backdrop",
+          "on": true,
+          "beam": 101
+        },
+        {
+          "id": "lamp4",
+          "name": "Flag",
+          "type": "Black flag",
+          "azimuth": -162,
+          "height": 1.51,
+          "distance": 1.51,
+          "power": 90,
+          "color": "#111111",
+          "size": 144,
+          "aim": "Face",
+          "on": true,
+          "beam": 48
+        },
+        {
+          "id": "lamp5",
+          "name": "Flag",
+          "type": "Black flag",
+          "azimuth": -162,
+          "height": 2.56,
+          "distance": 1.51,
+          "power": 90,
+          "color": "#111111",
+          "size": 144,
+          "aim": "Face",
+          "on": true,
+          "beam": 48
+        }
+      ]
+    },
+    "source": [
+      2523,
+      2274
+    ],
+    "frame": {
+      "width": 2280,
+      "height": 1824,
+      "left": 0,
+      "top": 172
+    }
+  }
+]

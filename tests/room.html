@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Live and traced light · Lumen</title>
+  <style>
+    body {
+      margin: 22px;
+      background: #17181c;
+      color: #eee;
+      font: 14px/1.45 system-ui;
+    }
+    h1 {
+      font-size: 18px;
+    }
+    output {
+      color: #ffcd90;
+    }
+    #source {
+      position: fixed;
+      left: -1000px;
+      width: 208px;
+      height: 234px;
+    }
+    section {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+      gap: 14px;
+    }
+    article {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 2px;
+    }
+    h2 {
+      grid-column: 1/-1;
+      font-size: 14px;
+      font-weight: 500;
+      margin-bottom: 4px;
+    }
+    canvas {
+      width: 100%;
+      display: block;
+    }
+    span {
+      font-variant-numeric: tabular-nums;
+      color: #c4c5c9;
+    }
+    p {
+      max-width: 82ch;
+      color: #ccc;
+    }
+  </style>
+  <h1>Live portrait and path-traced reference</h1>
+  <p>
+    The left portrait is a snapshot of the interactive view. The right is the 48-sample export of the
+    same pose. The score is the mean absolute difference per RGB channel in a fixed crop covering the
+    face and curls, measured on a scale of 0 to 255.
+  </p>
+  <output>Loading the sculpture…</output>
+  <canvas id="source"></canvas>
+  <section></section>
+  <script type="module">
+    import { Portrait } from '../src/scene/Portrait.ts'
+    import { presets } from '../src/lighting.ts'
+    const info = document.querySelector('output')
+    const ids = [
+      'three',
+      'rembrandt',
+      'aqua',
+      'hard',
+      'butterfly',
+      'split',
+      'cover',
+      'silhouette',
+      'high',
+      'cloud',
+      'window',
+      'noir',
+      'fire',
+      'stage',
+    ]
+    const src = document.querySelector('#source')
+    let next, fail
+    const wait = () =>
+      new Promise((resolve, reject) => {
+        next = resolve
+        fail = reject
+      })
+    const ready = wait()
+    const studio = new Portrait(src, presets[0], (state) => {
+      if (state === 'ready') next()
+      if (state === 'error' || state === 'live') fail(Error('The full HD renderer is required'))
+    })
+    function measure(live, traced, w, h) {
+      let total = 0,
+        count = 0
+      // Match the 117% lens and 21° turn below. Stay away from the background
+      // and the pedestal. Every second pixel is enough for a stable estimate.
+      for (let y = Math.floor(0.13 * h); y < h * 0.58; y += 2)
+        for (let x = Math.floor(0.245 * w); x < w * 0.695; x += 2) {
+          const i = (y * w + x) * 4
+          for (let c = i; c < i + 3; c++) total += Math.abs(live[c] - traced[c])
+          count += 3
+        }
+      return total / count
+    }
+    async function run() {
+      await ready
+      const { width: w, height: h } = src
+      let sum = 0
+      for (const id of ids) {
+        const rig = presets.find((p) => p.id === id)
+        const row = document.querySelector('section').appendChild(document.createElement('article'))
+        const title = row.appendChild(document.createElement('h2'))
+        title.textContent = rig.name + ' · '
+        const read = (image, label) => {
+          const canvas = row.appendChild(document.createElement('canvas'))
+          canvas.setAttribute('aria-label', rig.name + ' · ' + label)
+          canvas.width = w
+          canvas.height = h
+          const g = canvas.getContext('2d', { willReadFrequently: true })
+          g.drawImage(image, 0, 0)
+          return g.getImageData(0, 0, w, h).data
+        }
+        const frame = wait()
+        studio.update({ ...rig, zoom: 117, turn: 21, lights: rig.lights.slice() })
+        await frame
+        const live = read(src, 'Live')
+        const end = wait()
+        studio.prepareExport((n) => (info.textContent = rig.name + ' · ' + n + '%'))
+        await end
+        const blob = await new Promise((r) => studio.capturePNG(true, r))
+        if (!blob) throw Error('Failed to capture ' + rig.name)
+        const traced = await createImageBitmap(blob)
+        const pixels = read(traced, '48 samples')
+        traced.close()
+        const delta = measure(live, pixels, w, h)
+        sum += delta
+        title.appendChild(document.createElement('span')).textContent = delta.toFixed(2)
+      }
+      info.textContent =
+        'Done · ' +
+        ids.length +
+        ' pairs · ' +
+        w +
+        ' × ' +
+        h +
+        ' · mean absolute RGB difference ' +
+        (sum / ids.length).toFixed(2) +
+        ' / 255'
+    }
+    run()
+      .catch((e) => (info.textContent = 'Failed · ' + e.message))
+      .finally(() => studio.dispose())
+  </script>
+</html>

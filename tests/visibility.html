@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Camera occlusion regression · Lumen</title>
+  <style>
+    body {
+      background: #191a1e;
+      color: white;
+      font: 14px/1.6 system-ui;
+    }
+    canvas {
+      width: 416px;
+      height: 464px;
+      display: block;
+    }
+  </style>
+  <output>Loading…</output>
+  <canvas></canvas>
+  <script type="module">
+    import * as T from 'three'
+    import { Portrait } from '../src/scene/Portrait'
+    import { presets } from '../src/lighting'
+    const canvas = document.querySelector('canvas')
+    const status = document.querySelector('output')
+    let done
+    const wait = () => new Promise((resolve) => (done = resolve))
+    const ready = wait()
+    const portrait = new Portrait(canvas, presets[0], (state) => {
+      if (state === 'ready') done()
+      if (state === 'error') status.textContent = 'Failed to initialise'
+    })
+    await ready
+    const shader = portrait.relight
+    const cache = shader.mask
+    if (!cache) throw Error('Visibility mask unavailable on this device')
+    const all = new T.DataTexture(
+      new Uint8Array(cache.width * cache.height).fill(255),
+      cache.width,
+      cache.height,
+      T.RedFormat,
+    )
+    all.needsUpdate = true
+    const gl = canvas.getContext('webgl2')
+    const raw = new Uint8Array(canvas.width * canvas.height * 4)
+    const ref = new Uint8Array(raw.length)
+    const read = (dst) =>
+      gl.readPixels(0, 0, canvas.width, canvas.height, gl.RGBA, gl.UNSIGNED_BYTE, dst)
+    let different = 0,
+      worst = 0,
+      frames = 0,
+      zeros = 0
+    for (let turn = -180; turn <= 180; turn += 15)
+      for (const zoom of [100, 190]) {
+        const rig = presets.find((p) => p.id === (zoom === 100 ? 'three' : 'hard'))
+        async function pass(mask, bytes) {
+          // Rendering the same rig with an all-white visibility mask bypasses
+          // every rejection but otherwise runs the exact same shader.
+          const rendered = wait()
+          shader.uniforms.visibleGrid.value = mask
+          shader.keys = []
+          portrait.update({ ...rig, turn, zoom, lights: [...rig.lights] })
+          await rendered
+          read(bytes)
+          if (gl.getError() !== gl.NO_ERROR) throw Error('Could not read the film')
+        }
+        await pass(cache.texture, raw)
+        if (!frames) {
+          const texels = new Uint8Array(cache.width * cache.height)
+          portrait.renderer.readRenderTargetPixels(cache, 0, 0, cache.width, cache.height, texels)
+          zeros = texels.reduce((count, v) => count + (v === 0 ? 1 : 0), 0) / texels.length
+        }
+        await pass(all, ref)
+        for (let i = 0; i < raw.length; i++)
+          if (raw[i] !== ref[i]) {
+            different++
+            worst = Math.max(worst, Math.abs(raw[i] - ref[i]))
+          }
+        status.textContent = 'Comparing ' + ++frames + ' frames · ' + different + ' different bytes'
+      }
+    const ok = zeros > 0.1 && zeros < 0.9 && !different
+    status.textContent =
+      'Done · ' +
+      (ok ? 'PASS' : 'FAIL') +
+      ' · ' +
+      frames +
+      ' images across 360° · ' +
+      different +
+      ' changed bytes · largest difference ' +
+      worst +
+      ' · ' +
+      (100 * zeros).toFixed(1) +
+      '% of the first atlas excluded'
+    portrait.dispose()
+    all.dispose()
+  </script>
+</html>

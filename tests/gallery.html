@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Lumen · Render checks</title>
+  <style>
+    body {
+      background: #141518;
+      color: #eef;
+      margin: 24px;
+      font: 14px system-ui;
+    }
+    canvas {
+      display: block;
+      width: 320px;
+      height: 320px;
+      margin: 12px 0;
+    }
+    pre {
+      font-variant-numeric: tabular-nums;
+      color: #dbdce2;
+      line-height: 1.55;
+    }
+  </style>
+  <output>Loading studio…</output>
+  <canvas aria-label="Preset under test"></canvas>
+  <pre></pre>
+  <script type="module">
+    import { Portrait } from '../src/scene/Portrait.ts'
+    import { presets, neutralRig, modifier } from '../src/lighting.ts'
+    const out = document.querySelector('output')
+    const canvas = document.querySelector('canvas')
+    const report = document.querySelector('pre')
+    const p = presets[0]
+    const cases = presets.flatMap((rig) => [rig, neutralRig(rig)])
+    // Change all six slots, test a flag, a reflector and a different framing,
+    // then deliberately revisit the first setup and check reproducibility.
+    const cover = presets.find((p) => p.id === 'cover')
+    cases.push(
+      {
+        ...cover,
+        name: 'Six fixtures',
+        lights: [...cover.lights, modifier('Reflector', 6, cover.lights[0])],
+      },
+      { ...p, name: 'Flag', lights: [...p.lights, modifier('Black flag', 4, p.lights[0])] },
+      { ...p, name: 'Close-up', zoom: 175, turn: -26 },
+      p,
+    )
+    const failures = []
+    let index = 0,
+      original,
+      originalFrame
+    let coloured = 0
+    const linear = Array.from({ length: 256 }, (_, i) => {
+      const v = i / 255
+      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+    })
+    let rgb,
+      largestDifference = 0,
+      samples = 0,
+      totalDifference = 0
+    const portrait = new Portrait(canvas, p, (state) => {
+      if (state === 'error') {
+        out.textContent = 'Failed to load the renderer'
+        return
+      }
+      if (state !== 'ready') return
+      const rig = cases[index]
+      const gl = canvas.getContext('webgl2'),
+        w = canvas.width,
+        h = canvas.height
+      const pixels = new Uint8Array(w * h * 4)
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+      // Measure the actual display values so a second contrast curve,
+      // pre-render desaturation or an extra frame of colour cannot slip in.
+      if (!rig.monochrome) rgb = pixels
+      else {
+        let worst = 0
+        for (let i = 0; i < pixels.length; i += 52) {
+          const luminance =
+            0.2126 * linear[rgb[i]] + 0.7152 * linear[rgb[i + 1]] + 0.0722 * linear[rgb[i + 2]]
+          const value =
+            luminance <= 0.0031308 ? 12.92 * luminance : 1.055 * luminance ** (1 / 2.4) - 0.055
+          const delta = Math.abs(pixels[i] - Math.round(value * 255))
+          totalDifference += delta
+          samples++
+          worst = Math.max(worst, delta)
+        }
+        largestDifference = Math.max(largestDifference, worst)
+        if (worst > 1) failures.push(rig.name + ' (monochrome value error ' + worst + ')')
+      }
+      let y = 0,
+        chroma = 0,
+        bright = 0,
+        sd = 0,
+        n = 0
+      for (let i = 0; i < pixels.length; i += 52) {
+        const r = pixels[i],
+          g = pixels[i + 1],
+          b = pixels[i + 2]
+        const val = (r + g + b) / 3
+        bright = Math.max(val, bright)
+        chroma += Math.max(r, g, b) - Math.min(r, g, b)
+        y += val
+        sd += val * val
+        n++
+      }
+      y /= n
+      chroma /= n
+      sd = Math.sqrt(Math.max(0, sd / n - y * y))
+      const label = rig.name + (rig.monochrome ? ' · Monochrome' : '')
+      // The same zoom in the UI is insufficient if changing the light
+      // alters the camera target, aspect ratio or the stand's pivot.
+      const framing = JSON.stringify([
+        w,
+        h,
+        portrait.camera.projectionMatrix.elements,
+        portrait.camera.matrixWorldInverse.elements,
+        portrait.head.matrixWorld.elements,
+      ])
+      if (index === 0) {
+        original = pixels
+        originalFrame = framing
+      }
+      const shouldMatch = rig.name !== 'Close-up'
+      if ((framing === originalFrame) !== shouldMatch) failures.push(label + ' (framing)')
+      if (index === cases.length - 1) {
+        let changed = 0,
+          peak = 0
+        for (let i = 0; i < pixels.length; i++) {
+          const diff = Math.abs(pixels[i] - original[i])
+          if (diff) changed++
+          peak = Math.max(peak, diff)
+        }
+        if (changed)
+          failures.push(
+            label +
+              ' (return changed ' +
+              changed +
+              ' of ' +
+              pixels.length +
+              ' bytes, largest change ' +
+              peak +
+              ')',
+          )
+      }
+      if (gl.getError() !== gl.NO_ERROR || bright < 25 || sd < 2 || (rig.monochrome && chroma > 0))
+        failures.push(label)
+      if (!rig.monochrome && chroma > 12) coloured++
+      report.textContent +=
+        label +
+        '   mean ' +
+        y.toFixed(1) +
+        '   range (σ) ' +
+        sd.toFixed(1) +
+        '   chroma ' +
+        chroma.toFixed(1) +
+        '\n'
+      index++
+      if (index < cases.length) {
+        out.textContent = 'Rendering ' + (index + 1) + ' / ' + cases.length
+        requestAnimationFrame(() => portrait.update(cases[index]))
+      } else {
+        if (coloured < 10) failures.push('Missing gel colours')
+        out.textContent =
+          'Checked ' +
+          index +
+          ' renders · ' +
+          (failures.length
+            ? 'Failures: ' + failures.join(', ')
+            : 'Passed · fixed framing · exact return') +
+          ' · Monochrome ' +
+          samples +
+          ' samples · max ' +
+          largestDifference +
+          '/255 · mean ' +
+          (totalDifference / samples).toFixed(3)
+      }
+    })
+  </script>
+</html>

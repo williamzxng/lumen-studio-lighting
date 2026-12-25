@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="UTF-8" />
+  <title>Lumen rendering test</title>
+  <style>
+    body {
+      color: #eee;
+      background: #141414;
+      font: 16px system-ui;
+    }
+    section {
+      display: flex;
+      align-items: start;
+    }
+    #portrait {
+      width: 682px;
+      height: 573px;
+    }
+    #studio {
+      width: 361px;
+      height: 223px;
+    }
+    #markers {
+      display: none;
+    }
+  </style>
+  <output>Loading renderer…</output>
+  <section><canvas id="portrait"></canvas><canvas id="studio"></canvas></section>
+  <div id="markers"></div>
+  <script type="module">
+    import { Portrait } from '../src/scene/Portrait.ts'
+    import { Studio } from '../src/scene/Studio.ts'
+    import { presets } from '../src/lighting.ts'
+    const ready = document.querySelector('output')
+    const rig = presets[0]
+    const preview = document.querySelector('#portrait')
+    const studio = new Studio(document.querySelector('#studio'), document.querySelector('#markers'), {
+      select() {},
+      move() {},
+      release() {},
+    })
+    // Wait for a real frame before starting the interactive measurements.
+    // readPixels is intentionally restricted to this test, never the editor.
+    function readFrame() {
+      const gl = preview.getContext('webgl2')
+      const rgb = new Uint8Array(4)
+      gl.readPixels(preview.width >> 1, preview.height >> 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, rgb)
+      if (gl.getError() !== gl.NO_ERROR || !rgb.slice(0, 3).some((v) => v > 12)) {
+        ready.innerText = 'Failed render ' + rgb
+        return false
+      }
+      return true
+    }
+    let submissions = 0
+    let frame = 0,
+      start,
+      end,
+      begin = false,
+      mode = 'motion'
+    const portrait = new Portrait(preview, rig, (state) => {
+      if (state === 'error') ready.innerText = 'Could not render'
+      if (
+        (state === 'live' || state === 'ready') &&
+        begin &&
+        frame > 10 &&
+        frame <= 110 &&
+        mode === 'motion'
+      )
+        submissions++
+      if (state === 'ready' && !begin) {
+        if (!readFrame()) return
+        begin = true
+        requestAnimationFrame(step)
+      }
+      if (state === 'ready' && mode === 'lastFrame') {
+        const submission = performance.now() - end
+        if (!readFrame()) return
+        const duration = performance.now() - end
+        ready.innerText +=
+          ' · ' +
+          preview.width +
+          ' × ' +
+          preview.height +
+          ' · Submitted ' +
+          Math.round(submission) +
+          ' ms · Finished ' +
+          Math.round(duration) +
+          ' ms'
+        mode = 'finished'
+      }
+    })
+    function step(now) {
+      if (frame === 10) start = now
+      const lights = [
+        { ...rig.lights[0], azimuth: -56 + 42 * Math.sin(frame * 0.075) },
+        ...rig.lights.slice(1),
+      ]
+      studio.update({ ...rig, lights }, 'key')
+      portrait.update({ ...rig, lights }, true)
+      if (frame === 110) {
+        end = now
+        mode = 'lastFrame'
+        ready.innerText =
+          'Three lights · ' +
+          submissions +
+          ' frames over 100 inputs · ' +
+          ((1000 * submissions) / (now - start)).toFixed(1) +
+          ' fps'
+      } else {
+        frame++
+        requestAnimationFrame(step)
+      }
+    }
+  </script>
+</html>

@@ -1,0 +1,1186 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gesture checks · Lumen</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #141518;
+        color: #f8f9fc;
+        font: 14px/1.45 system-ui;
+        display: grid;
+        grid-template-columns: 280px 1fr;
+        min-height: 100dvh;
+      }
+      aside {
+        padding: 14px 18px;
+        max-height: 100dvh;
+        overflow: auto;
+        scrollbar-gutter: stable;
+        border-right: 1px solid #37383d;
+      }
+      h1 {
+        font-size: 18px;
+        margin: 0 0 8px;
+      }
+      output {
+        display: block;
+        font-weight: 650;
+        overflow-wrap: anywhere;
+        color: #ffc984;
+      }
+      ol {
+        list-style: none;
+        padding: 0;
+        margin: 12px 0;
+      }
+      li {
+        display: grid;
+        gap: 1px;
+        padding: 5px 0;
+        border-top: 1px solid #313238;
+        font-size: 13px;
+      }
+      b {
+        font:
+          600 11px/1.4 ui-monospace,
+          monospace;
+        letter-spacing: 0.04em;
+        color: #ffc984;
+      }
+      small {
+        color: #b1b6c0;
+        overflow-wrap: anywhere;
+      }
+      [data-state='pass'] {
+        color: #81dfb5;
+      }
+      [data-state='fail'] {
+        color: #ff9696;
+      }
+      button {
+        display: block;
+        border: 1px solid #505259;
+        background: #282a2f;
+        color: inherit;
+        border-radius: 6px;
+        font: inherit;
+        padding: 6px 10px;
+        cursor: pointer;
+        margin-top: 8px;
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+      iframe {
+        width: 100%;
+        height: 100dvh;
+        border: 0;
+        position: sticky;
+        top: 0;
+      }
+      [aria-busy='true'] iframe {
+        pointer-events: none;
+      }
+      @media (max-width: 1150px) {
+        body {
+          display: block;
+        }
+        html {
+          scrollbar-gutter: stable;
+        }
+        aside {
+          scrollbar-gutter: auto;
+          padding: 12px 16px;
+          border-bottom: 1px solid #37383d;
+        }
+        h1 {
+          font-size: 15px;
+        }
+        ol {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+          gap: 0 10px;
+          margin: 8px 0;
+        }
+        li {
+          padding: 4px 0;
+          font-size: 12px;
+        }
+        button {
+          float: right;
+          margin: 0;
+        }
+        iframe {
+          height: max(600px, calc(100dvh - 180px));
+        }
+      }
+    </style>
+  </head>
+  <body aria-busy="true">
+    <aside>
+      <h1>Lumen gesture checks</h1>
+      <output aria-live="polite">Loading the app…</output>
+      <ol></ol>
+      <button disabled>Run again</button>
+      <small
+        >Uses the local app and synthetic touch input. Pointer capture is simulated on the canvases and
+        camera slider.</small
+      >
+    </aside>
+    <iframe title="Lumen editor" tabindex="-1"></iframe>
+    <script type="module">
+      const frame = document.querySelector('iframe')
+      const report = document.querySelector('output')
+      const rerun = document.querySelector('button')
+      rerun.onclick = () => location.reload()
+      const app = () => frame.contentDocument
+      const find = (selector) => app()?.querySelector(selector)
+      const get = (selector) => {
+        const element = find(selector)
+        if (!element) throw Error('Missing control ' + selector)
+        return element
+      }
+      const byLabel = (name) => get('[aria-label="' + name + '"]')
+      const value = (name) => Number(byLabel(name + ' value').value)
+      const position = () => byLabel('Position').textContent.trim()
+      const axis = (title) => get('.position-detail [title="' + title + '"]').textContent.trim()
+      const pin = (name) => byLabel('Select ' + name + ' in studio')
+      const isSelected = (name) => pin(name).getAttribute('aria-pressed') === 'true'
+      const collapsed = () => !find('.pin.selected, .pin-tools:not([inert])')
+      const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve))
+      const assert = (condition, reason) => {
+        if (!condition) throw Error(reason)
+      }
+      const equal = (actual, expected, label) =>
+        assert(actual === expected, label + ' expected ' + expected + ', got ' + actual)
+      let appError
+      // The deadlines only turn a missing update into a readable failure.
+      // Successful checks advance as soon as their visible condition is true.
+      async function until(condition, failure, timeout = 8000) {
+        const deadline = performance.now() + timeout
+        while (!condition()) {
+          if (appError) throw appError
+          if (find('.camera[data-render="error"]')) throw Error('Lumen could not load the WebGL studio')
+          if (performance.now() > deadline)
+            throw Error(typeof failure === 'function' ? failure() : failure)
+          await nextFrame()
+        }
+        if (appError) throw appError
+      }
+      async function expect(read, expected, label) {
+        await until(
+          () => read() === expected,
+          () => label + ' expected ' + expected + ', got ' + read(),
+        )
+      }
+      // For negative assertions let React commit and the Studio animation frame run.
+      async function afterPaint() {
+        await nextFrame()
+        await nextFrame()
+      }
+      function keyboard(target, key, modifiers = {}) {
+        target.dispatchEvent(
+          new frame.contentWindow.KeyboardEvent('keydown', {
+            key,
+            bubbles: true,
+            cancelable: true,
+            ...modifiers,
+          }),
+        )
+      }
+      const undo = () => keyboard(app().body, 'z', { ctrlKey: true })
+      const redo = () => keyboard(app().body, 'z', { ctrlKey: true, shiftKey: true })
+      async function panel(name) {
+        const tabs = get('.mobile-tabs')
+        if (!tabs.getClientRects().length) return
+        const button = [...tabs.querySelectorAll('button')].find((b) => b.textContent.trim() === name)
+        assert(button, 'Missing mobile tab ' + name)
+        button.click()
+        await expect(() => button.getAttribute('aria-pressed'), 'true', name + ' tab')
+        // The canvas reprojects its labels when the newly visible tab gets
+        // its first non-zero size. Measure only after that paint.
+        await afterPaint()
+      }
+
+      // Dispatching a PointerEvent cannot register a hardware pointer. Intercept
+      // only capture requests for the synthetic pointer inside its own down event.
+      // Route moves to the canvas that actually requested capture, even for a label.
+      let pressing
+      let nextId = 100
+      const restore = []
+      function supportSyntheticCapture(canvas) {
+        const native = canvas.setPointerCapture
+        canvas.setPointerCapture = function (id) {
+          if (pressing?.id !== id) return native.call(this, id)
+          pressing.captured = this
+        }
+        restore.push(() => delete canvas.setPointerCapture)
+      }
+      function touch(target, offset = 0, primary = true, pointerType = 'touch') {
+        const box = target.getBoundingClientRect()
+        assert(box.width && box.height, 'Touch target is hidden')
+        const p = { id: ++nextId }
+        const x = Math.round(box.left + box.width / 2) + offset
+        const y = Math.round(box.top + box.height / 2)
+        let dx = 0,
+          dy = 0
+        function emit(type) {
+          const pressed = type === 'pointerdown' || type === 'pointermove'
+          const event = new frame.contentWindow.PointerEvent(type, {
+            pointerId: p.id,
+            pointerType,
+            isPrimary: primary,
+            clientX: x + dx,
+            clientY: y + dy,
+            button: type === 'pointermove' ? -1 : 0,
+            buttons: pressed ? 1 : 0,
+            bubbles: true,
+            cancelable: true,
+          })
+          ;(p.captured ?? target).dispatchEvent(event)
+        }
+        pressing = p
+        try {
+          emit('pointerdown')
+        } finally {
+          pressing = undefined
+        }
+        assert(p.captured, 'No capture requested by ' + target.getAttribute('aria-label'))
+        return {
+          // Offsets are relative to the original contact, not the moving marker.
+          move(x, y = 0) {
+            dx = x
+            dy = y
+            emit('pointermove')
+          },
+          end(type = 'pointerup') {
+            emit(type)
+            if (type !== 'lostpointercapture') emit('lostpointercapture')
+          },
+        }
+      }
+
+      let portrait, turn, zoom
+      const rotation = () => value('Bust angle')
+      const magnification = () => value('Zoom')
+      const framing = () => rotation() + '° / ' + magnification() + '%'
+      const original = () => turn + '° / ' + zoom + '%'
+      const checks = []
+      const check = (name, run) => checks.push({ name, run })
+      check('Real app and controls', async () => {
+        frame.src = '../'
+        await until(
+          () =>
+            find('.camera:not([data-render="loading"])') &&
+            find('.pin')?.style.transform &&
+            !find('.loader'),
+          'Waiting for David and the studio markers timed out',
+          45000,
+        )
+        const win = frame.contentWindow
+        const errors = new win.AbortController()
+        restore.push(() => errors.abort())
+        win.addEventListener('error', (e) => (appError = Error(e.message)), { signal: errors.signal })
+        win.addEventListener('unhandledrejection', (e) => (appError = Error(String(e.reason))), {
+          signal: errors.signal,
+        })
+        portrait = get('.portrait canvas')
+        assert(!find('.fixture-view'), 'Obsolete fixture switch is still present')
+        supportSyntheticCapture(portrait)
+        supportSyntheticCapture(get('.studio-box canvas'))
+        supportSyntheticCapture(byLabel('Rotate camera'))
+        assert(collapsed(), 'The first preset opened light controls without a click')
+        equal(byLabel('Choose light, Key').getAttribute('aria-pressed'), 'true', 'Inspector default')
+        touch(pin('Key')).end()
+        await until(() => isSelected('Key'), 'First tap did not reveal controls')
+        assert(
+          !byLabel('Key power in studio').hidden && !byLabel('Adjust Key height').hidden,
+          'Missing power or height control',
+        )
+        touch(pin('Key')).end()
+        await until(collapsed, 'Second tap did not close controls')
+        pin('Fill').click()
+        await until(() => isSelected('Fill'), 'Keyboard selection failed')
+        keyboard(pin('Fill'), 'Escape')
+        await until(collapsed, 'Escape did not dismiss controls')
+        byLabel('Choose light, Key').click()
+        await until(() => isSelected('Key'), 'Selecting the inspector light did not reveal controls')
+        byLabel('Lighting presets').querySelector('button').click()
+        await until(collapsed, 'Reopening a preset kept the light selected')
+        byLabel('Scene settings').click()
+        await until(() => find('#scene-settings'), 'Scene settings did not open')
+        turn = rotation()
+        zoom = magnification()
+        return original()
+      })
+
+      check('Rotate → pinch → rotate', async () => {
+        const left = touch(portrait, -60)
+        left.move(20)
+        await until(() => rotation() > turn, 'One finger did not rotate David')
+        const first = rotation()
+        equal(magnification(), zoom, 'One-finger zoom')
+        const right = touch(portrait, 40, false)
+        right.move(32) // Span grows from 80 to 112 pixels.
+        const target = Math.round((zoom * 112) / 80)
+        await expect(magnification, target, 'Pinch')
+        equal(rotation(), first, 'Rotation during pinch')
+        right.end()
+        left.move(40)
+        await until(() => rotation() > first, 'Remaining finger did not resume rotation')
+        // Both turns were 20 pixels. The UI displays whole degrees.
+        assert(
+          Math.abs(rotation() - first - (first - turn)) <= 1,
+          'Rotation jumped after the second finger lifted',
+        )
+        equal(magnification(), target, 'Zoom after pinch')
+        left.end()
+        const result = framing()
+        portrait.dispatchEvent(new frame.contentWindow.MouseEvent('dblclick', { bubbles: true }))
+        await afterPaint()
+        equal(framing(), result, 'Synthetic double-click after pinch')
+        undo()
+        await expect(framing, original(), 'One undo for the full gesture')
+        return result + ' · one undo'
+      })
+
+      check('Held mouse at the screen edge', async () => {
+        const mouse = touch(portrait, 0, true, 'mouse')
+        mouse.move(frame.contentWindow.innerWidth)
+        await afterPaint()
+        const first = rotation()
+        await afterPaint()
+        equal(rotation(), first, 'Moving without mouse input at the edge')
+        mouse.move(frame.contentWindow.innerWidth - 20)
+        await until(() => first !== rotation(), 'No response to reverse motion')
+        mouse.end()
+        await afterPaint()
+        const stopped = rotation()
+        await afterPaint()
+        equal(rotation(), stopped, 'Rotation after release')
+        undo()
+        await expect(framing, original(), 'Undo held mouse')
+        return 'Stationary at edge · reversed on input · one undo'
+      })
+      check('Two moves in one frame', async () => {
+        const a = touch(portrait, -50),
+          b = touch(portrait, 50, false)
+        // No paint or state read between these paired moves.
+        a.move(-20)
+        b.move(20)
+        const target = Math.round(zoom * 1.4)
+        await expect(magnification, target, 'Two-finger spread')
+        b.move(32)
+        a.move(-8) // Translate both contacts by 12 in reverse order.
+        await afterPaint()
+        equal(magnification(), target, 'Constant-span translation')
+        equal(rotation(), turn, 'Pinch rotation')
+        a.end('pointercancel')
+        b.end('lostpointercapture')
+        a.move(25)
+        b.move(70)
+        await afterPaint()
+        equal(magnification(), target, 'Late move after cancellation')
+        equal(rotation(), turn, 'Late rotation after capture loss')
+        undo()
+        await expect(framing, original(), 'Undo cancelled pinch')
+        byLabel('Scene settings').click()
+        await until(() => find('.lamp-list'), 'Inspector did not return')
+        return target + '% · no drift after cancellation'
+      })
+
+      check('Camera wraps, reverses and undoes in one drag', async () => {
+        await panel('Studio')
+        const slider = byLabel('Rotate camera')
+        const angle = () => Number(slider.value)
+        const width = slider.getBoundingClientRect().width
+        const travel = width - parseFloat(getComputedStyle(slider).getPropertyValue('--thumb-width'))
+        // The Key projects to nearly the same x on either side of the
+        // quarter turn. Fill travels from the right across the centre.
+        const fillX = () => pin('Fill').getBoundingClientRect().left
+        const fillStart = fillX()
+        assert(
+          fillStart > get('.studio-box').getBoundingClientRect().left + 45,
+          'Invalid start at ' + fillStart,
+        )
+        const hand = touch(slider)
+        hand.move(travel * 0.25)
+        await expect(angle, 90, 'Right from centre')
+        await until(
+          () => fillStart - fillX() > 45,
+          () => 'Fill did not follow the camera (' + fillStart + ' to ' + fillX() + ')',
+        )
+        hand.move(travel * 1.75)
+        await expect(angle, -90, 'Wrapped right')
+        hand.move(-travel * 0.75)
+        await expect(angle, 90, 'Wrapped left')
+        hand.end()
+        hand.move(0)
+        await afterPaint()
+        equal(angle(), 90, 'Stopped on release')
+        undo()
+        await expect(angle, 0, 'One undo for a held scrub')
+        keyboard(slider, 'End')
+        await expect(angle, 180, 'Right end')
+        keyboard(slider, 'ArrowRight')
+        await expect(angle, -179, 'Key past right end')
+        byLabel('Reset camera rotation').click()
+        await expect(angle, 0, 'Camera home')
+        return 'Right +90° · wraps in both directions · keyboard and undo'
+      })
+      check('Scene angle is independent', async () => {
+        await panel('Studio')
+        const start = pin('Key').parentElement.style.transform
+        byLabel('Scene settings').click()
+        await until(() => find('#scene-settings'), 'Expected framing controls')
+        const slider = byLabel('Set angle')
+        const set = Object.getOwnPropertyDescriptor(
+          frame.contentWindow.HTMLInputElement.prototype,
+          'value',
+        ).set
+        const angle = () => Number(byLabel('Set angle').value)
+        set.call(slider, '72')
+        slider.dispatchEvent(new frame.contentWindow.Event('input', { bubbles: true }))
+        await expect(angle, 72, 'Set angle')
+        equal(value('Camera angle'), 0, 'Independent tripod angle')
+        equal(framing(), original(), 'Independent portrait controls')
+        byLabel('Scene settings').click()
+        await panel('Studio')
+        await until(
+          () => pin('Key').parentElement.style.transform !== start,
+          'Key did not follow the set',
+        )
+        byLabel('Reset camera rotation').click()
+        byLabel('Scene settings').click()
+        await until(() => find('#scene-settings'), 'Expected scene settings after camera reset')
+        await expect(angle, 0, 'Reset scene')
+        undo()
+        await expect(angle, 72, 'Undo reset')
+        undo()
+        await expect(angle, 0, 'Undo turn')
+        byLabel('Scene settings').click()
+        await panel('Studio')
+        return '72° · fixed portrait settings · reset and undo'
+      })
+
+      check('Power slider and history', async () => {
+        await panel('Lights')
+        const slider = byLabel('Power')
+        const start = value('Power'),
+          target = start - 24
+        // Use the browser setter so React receives a native input change.
+        const set = Object.getOwnPropertyDescriptor(
+          frame.contentWindow.HTMLInputElement.prototype,
+          'value',
+        ).set
+        set.call(slider, String(target))
+        slider.dispatchEvent(new frame.contentWindow.Event('input', { bubbles: true }))
+        const power = () => value('Power')
+        await expect(power, target, 'Inspector power')
+        undo()
+        await expect(power, start, 'Power after undo')
+        redo()
+        await expect(power, target, 'Power after redo')
+        undo()
+        await expect(power, start, 'Power restored')
+        return start + '% → ' + target + '% → ' + start + '%'
+      })
+
+      check('Isolation preserves on and off switches', async () => {
+        const toggle = byLabel('Key in mix')
+        const lit = () => byLabel('Choose light, Key').dataset.lit
+        toggle.click()
+        await expect(lit, 'false', 'Key off')
+        byLabel('Isolate Key').click()
+        await expect(lit, 'true', 'Preview muted Key')
+        equal(toggle.getAttribute('aria-checked'), 'false', 'Saved switch during isolation')
+        byLabel('Show all lights').click()
+        await expect(lit, 'false', 'Restore muted Key')
+        undo()
+        await expect(lit, 'true', 'Undo switch')
+        return 'Off → isolate → still off → undo'
+      })
+
+      check('Solo follows selection', async () => {
+        const solo = (name) =>
+          until(
+            () =>
+              !find('.portrait .solo-status') &&
+              find('.sidebar .light-actions .solo-status')?.textContent.includes(name) &&
+              isSelected(name) &&
+              find('.lamp-list [aria-pressed=true]')?.textContent.trim() === name &&
+              app().querySelectorAll('.lamp-list [data-lit=true]').length === 1 &&
+              byLabel('Choose light, ' + name).dataset.lit === 'true',
+            'Solo and selection disagree for ' + name,
+          )
+        byLabel('Choose light, Key').click()
+        byLabel('Isolate Key').click()
+        await solo('Key')
+        byLabel('Choose light, Fill').click()
+        await solo('Fill')
+        await panel('Studio')
+        await until(() => pin('Rim').offsetWidth > 0, 'Rim label is hidden')
+        touch(pin('Rim')).end()
+        await solo('Rim')
+        await panel('Lights')
+        byLabel('Show all lights').click()
+        await until(() => !find('.solo-status') && !find('.pin.off'), 'Solo did not restore all lights')
+        await panel('Studio')
+        touch(pin('Key')).end()
+        await until(
+          () => isSelected('Key') && !find('.solo-status'),
+          'Name should select without isolating',
+        )
+        byLabel('Key power in studio').click()
+        await expect(
+          () => byLabel('Key in mix').getAttribute('aria-checked'),
+          'false',
+          'Key off from studio',
+        )
+        byLabel('Key power in studio').click()
+        await expect(
+          () => byLabel('Key in mix').getAttribute('aria-checked'),
+          'true',
+          'Key on from studio',
+        )
+        const isolate = byLabel('Isolate Key in studio')
+        const iconColour = () => frame.contentWindow.getComputedStyle(isolate).color
+        const background = (el) => frame.contentWindow.getComputedStyle(el).backgroundColor
+        const idleColour = iconColour()
+        const idleBackground = background(isolate)
+        const panelBackground = background(get('.light-actions .solo'))
+        isolate.click()
+        await solo('Key')
+        equal(isolate.getAttribute('aria-pressed'), 'true', 'Isolate button state')
+        equal(iconColour(), 'rgb(255, 211, 84)', 'Active isolate icon should stay yellow')
+        equal(background(isolate), idleBackground, 'Pin stays dark')
+        equal(background(get('.solo-status')), panelBackground, 'Inspector stays dark')
+        assert(isolate.getBoundingClientRect().width > 0, 'Missing active isolate button in studio')
+        // On phones these controls live in separate tabs.
+        await panel('Lights')
+        const svg = get('.light-actions .solo svg')
+        equal(frame.contentWindow.getComputedStyle(svg).color, iconColour(), 'Panel and pin icons agree')
+        assert(svg.getBoundingClientRect().width > 0, 'The active icon must stay visible')
+        await panel('Studio')
+        equal(isolate.getAnimations().length, 0, 'Isolate button has no colour animation')
+        byLabel('Show all lights in studio').click()
+        await until(
+          () => !find('.solo-status') && !find('.pin.off'),
+          'Repeated tap did not restore the mix',
+        )
+        equal(isolate.getAttribute('aria-pressed'), 'false', 'Restored button state')
+        equal(background(isolate), idleBackground, 'Restore idle background')
+        equal(iconColour(), idleColour, 'Restore idle foreground')
+        equal(isolate.getAnimations().length, 0, 'Restore has no colour animation')
+        touch(pin('Key')).end('pointercancel')
+        await afterPaint()
+        assert(!find('.solo-status'), 'A cancelled tap isolated a light')
+        return 'Key → Fill → Rim → all lights · power and isolate on pin'
+      })
+
+      let startPose, movedPose
+      // A constrained Studio uses its footer when there is no room beside a pin.
+      const readout = () =>
+        find('.pin.selected')?.dataset.measure || find('.studio-hint.moving')?.textContent.trim() || ''
+      async function interrupt(finger, type) {
+        const pose = position()
+        finger.end(type)
+        await until(() => !readout() && !find('.studio-hint.moving'), 'Readout stuck after ' + type)
+        finger.move(-40, 20)
+        await afterPaint()
+        equal(position(), pose, 'Late movement after ' + type)
+        assert(!readout(), 'Readout returned after ' + type)
+      }
+      check('Label drag and cancel', async () => {
+        startPose = position()
+        const height = axis('Height')
+        const finger = touch(pin('Key'))
+        finger.move(24, 8)
+        await until(
+          () => position() !== startPose && readout().includes('°') && readout().includes(' m'),
+          'Moving the label did not update position and angle/distance',
+        )
+        const result = readout()
+        assert(!find('.solo-status'), 'A fixture drag isolated the light')
+        movedPose = position()
+        equal(axis('Height'), height, 'Height during floor movement')
+        await interrupt(finger, 'pointercancel')
+        return result
+      })
+      check('Height handle capture loss', async () => {
+        const angle = axis('Angle'),
+          distance = axis('Distance from David')
+        const finger = touch(byLabel('Adjust Key height'))
+        finger.move(18, -18)
+        await until(
+          () => position() !== movedPose && readout().includes('m high'),
+          () => 'Expected a height readout for ' + position() + ', got ' + (readout() || 'none'),
+        )
+        const result = readout()
+        assert(!result.includes('°'), 'Height readout still shows an angle')
+        equal(axis('Angle'), angle, 'Angle during height change')
+        equal(axis('Distance from David'), distance, 'Distance during height change')
+        await interrupt(finger, 'lostpointercapture')
+        undo()
+        await expect(position, movedPose, 'Undo only the height change')
+        undo()
+        await expect(position, startPose, 'Undo the label drag')
+        return result + ' · two separate undos'
+      })
+      check('Input after cancellation', async () => {
+        keyboard(pin('Key'), 'ArrowRight')
+        await until(() => position() !== startPose, 'Keyboard nudge was ignored')
+        undo()
+        await expect(position, startPose, 'Undo keyboard nudge')
+        return 'Nudge accepted · original pose restored'
+      })
+
+      check('Reflector keeps the solo source', async () => {
+        await panel('Lights')
+        byLabel('Add light').click()
+        await until(() => find('.fixture-picker:popover-open'), 'Light picker did not open')
+        byLabel('Reflector').click()
+        await until(
+          () => find('.pin.modifier') && collapsed() && !find('dialog[open]'),
+          'Reflector was not added',
+        )
+        const card = get('.pin.modifier .pin-name')
+        byLabel('Choose light, Key').click()
+        await until(() => find('button[aria-label="Isolate Key"]'), 'Key controls did not return')
+        byLabel('Isolate Key').click()
+        await until(() => find('.solo-status')?.textContent.includes('Key'), 'Key did not enter Solo')
+        await panel('Studio')
+        touch(card).end()
+        await expect(() => card.getAttribute('aria-pressed'), 'true', 'Reflector selection')
+        assert(find('.solo-status')?.textContent.includes('Key'), 'Selecting the reflector dropped Solo')
+        const lit = [...app().querySelectorAll('.lamp-list [data-lit=true]')].map((b) =>
+          b.textContent.trim(),
+        )
+        equal(lit.join(' + '), 'Key + ' + card.textContent.trim(), 'Active lights and modifiers')
+        undo()
+        await until(
+          () =>
+            !find('.pin.modifier') &&
+            !find('.solo-status') &&
+            collapsed() &&
+            byLabel('Choose light, Key').getAttribute('aria-pressed') === 'true',
+          'Undo did not restore the initial setup',
+        )
+        return lit.join(' + ') + ' · setup restored'
+      })
+
+      check('Keep framing across presets', async () => {
+        byLabel('Scene settings').click()
+        await until(() => find('#scene-settings'), 'Expected framing controls')
+        const first = touch(portrait, -65)
+        first.move(26)
+        await until(() => rotation() !== turn, 'Expected custom rotation')
+        const second = touch(portrait, 41, false)
+        second.move(36)
+        await until(() => magnification() !== zoom, 'Expected custom zoom')
+        second.end()
+        first.end()
+        await afterPaint()
+        const custom = framing()
+        const titleMetrics = () => {
+          const label = byLabel('Browse presets')
+          const bar = label.parentElement
+          const name = label.querySelector('span')
+          const font = frame.contentWindow.getComputedStyle(label)
+          return [
+            name.offsetWidth,
+            label.offsetWidth,
+            label.offsetHeight,
+            bar.offsetWidth,
+            bar.offsetHeight,
+            font.fontSize,
+            byLabel('Monochrome').offsetLeft,
+          ].join('/')
+        }
+        const metrics = titleMetrics()
+        const cards = [...byLabel('Lighting presets').querySelectorAll('button')]
+        equal(cards.length, 41, 'Preset count')
+        for (const [i, card] of [...cards.slice(1), cards[0]].entries()) {
+          if (i === 20) byLabel('Monochrome').click()
+          card.click()
+          await until(() => card.getAttribute('aria-pressed') === 'true', 'Preset did not load')
+          await until(() => !find('#scene-settings'), 'Expected preset selection to close settings')
+          assert(collapsed(), card.getAttribute('aria-label') + ' opened a light toolbar')
+          equal(byLabel('Monochrome').getAttribute('aria-pressed'), String(i >= 20), 'Neutral state')
+          byLabel('Scene settings').click()
+          await until(() => find('#scene-settings'), 'Framing controls closed')
+          equal(framing(), custom, card.getAttribute('aria-label') + ' framing')
+          equal(titleMetrics(), metrics, card.getAttribute('aria-label') + ' preset name size')
+        }
+        byLabel('Monochrome').click()
+        const reset = get('.studio-area .reset-all')
+        if (reset.offsetWidth) reset.click()
+        else get('#scene-settings .scene-head button').click()
+        await expect(framing, original(), 'Reset framing')
+        byLabel('Scene settings').click()
+        await panel('Studio')
+        return cards.length + ' looks at ' + custom
+      })
+      check('Camera, rotation and full reset', async () => {
+        const setRange = (name, n) => {
+          const el = byLabel(name)
+          const win = frame.contentWindow
+          Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, 'value').set.call(
+            el,
+            String(n),
+          )
+          el.dispatchEvent(new win.Event('input', { bubbles: true }))
+        }
+        const openSettings = async () => {
+          byLabel('Scene settings').click()
+          await until(() => find('#scene-settings'), 'Expected settings')
+        }
+        await openSettings()
+        setRange('Rotate camera', -53)
+        setRange('Bust angle', 74)
+        setRange('Exposure', 1.5)
+        await expect(() => value('Camera angle'), -53, 'Camera moved')
+        byLabel('Scene settings').click()
+        await panel('Studio')
+        await expect(() => Number(byLabel('Rotate camera').value), -53, 'Angle follows camera')
+        setRange('Rotate camera', 40)
+        await expect(() => Number(byLabel('Rotate camera').value), 40, 'Tripod rotation')
+        get('.studio-area .rotation-track button').click()
+        await afterPaint()
+        await openSettings()
+        equal(value('Camera angle'), 0, 'Camera home')
+        equal(rotation(), 74, 'Independent bust angle')
+        equal(value('Exposure'), 1.5, 'Independent exposure')
+        setRange('Rotate camera', 52)
+        await afterPaint()
+        keyboard(byLabel('Camera angle value'), 'r')
+        keyboard(app().body, 'r', { ctrlKey: true })
+        keyboard(app().body, 'r', { metaKey: true })
+        keyboard(app().body, 'r', { repeat: true })
+        await afterPaint()
+        equal(value('Camera angle'), 52, 'Typing, shortcut or repeat reset the scene')
+        byLabel('Scene settings').click()
+        await panel('Studio')
+        const top = get('[title="View from above"]')
+        top.click()
+        await expect(() => top.getAttribute('aria-pressed'), 'true', 'Top view')
+        keyboard(app().body, 'r')
+        await expect(() => Number(byLabel('Rotate camera').value), 0, 'R resets the tripod')
+        equal(top.getAttribute('aria-pressed'), 'true', 'R preserves studio view')
+        undo()
+        await expect(() => Number(byLabel('Rotate camera').value), 52, 'Undo R')
+        get('.studio-area .reset-all').click()
+        await afterPaint()
+        equal(top.getAttribute('aria-pressed'), 'true', 'Reset scene preserves studio view')
+        byLabel('Reset studio view').click()
+        await expect(() => top.getAttribute('aria-pressed'), 'false', 'Home restores 3D')
+        await openSettings()
+        equal(framing(), original(), 'Restore bust and zoom')
+        equal(value('Exposure'), 0, 'Restore exposure')
+        equal(value('Camera angle'), 0, 'Restore tripod')
+        undo()
+        await expect(() => value('Camera angle'), 52, 'Undo full reset')
+        equal(rotation(), 74, 'Restore custom bust')
+        equal(value('Exposure'), 1.5, 'Restore custom exposure')
+        return 'R and button keep Top · Home returns to 3D · one undo'
+      })
+      check('Blank scene → first light → reset and undo', async () => {
+        const cards = [...byLabel('Lighting presets').querySelectorAll('button')]
+        cards.at(-1).click()
+        await until(() => !find('.pin') && byLabel('Learn').disabled, 'Blank still contains lights')
+        byLabel('Add first light').click()
+        await until(() => find('.fixture-picker:popover-open'), 'First light menu closed')
+        const menu = get('.fixture-picker:popover-open')
+        assert(
+          menu.offsetWidth <= 280 && menu.querySelectorAll('button').length === 7,
+          'Expected seven sources',
+        )
+        menu.querySelector('button[aria-label="Softbox"]').click()
+        await until(() => find('.pin') && collapsed() && !byLabel('Learn').disabled, 'Not lit')
+        equal(app().querySelectorAll('.pin').length, 1, 'One key')
+        get('.studio-area .reset-all').click()
+        await until(() => !find('.pin'), 'Reset to blank')
+        undo()
+        await until(() => find('.pin') && collapsed(), 'Undo empty reset')
+        cards[0].click()
+        await until(() => app().querySelectorAll('.pin').length === 3, 'Three point restored')
+        return 'Empty rig, compact menu, add, reset and undo'
+      })
+      check('Name stays under the pointer', async () => {
+        await panel('Studio')
+        get('.reel [aria-label="Red & aqua"]').click()
+        await until(() => find('.pin-name[aria-label="Select Backdrop in studio"]'), 'Missing backdrop')
+        await afterPaint()
+        let worst = 0
+        for (const name of ['Key', 'Fill', 'Backdrop']) {
+          const label = pin(name)
+          let last = label.getBoundingClientRect()
+          for (const open of [true, false]) {
+            touch(label).end()
+            for (let i = 0; i < 12; i++) {
+              await nextFrame()
+              const box = label.getBoundingClientRect()
+              worst = Math.max(worst, Math.hypot(box.x - last.x, box.y - last.y))
+              last = box
+            }
+            equal(isSelected(name), open, name + ' toolbar')
+            equal(label.nextElementSibling.inert, !open, name + ' toolbar accessibility')
+          }
+        }
+        assert(worst < 32, 'Light name jumped ' + worst.toFixed(1) + 'px in one frame')
+        return 'Largest frame step ' + worst.toFixed(1) + 'px'
+      })
+      check('Monochrome transition and reversal', async () => {
+        const copy = document.createElement('canvas')
+        copy.width = copy.height = 48
+        const ctx = copy.getContext('2d', { willReadFrequently: true })
+        const chroma = () => {
+          ctx.drawImage(portrait, 0, 0, 48, 48)
+          const { data } = ctx.getImageData(0, 0, 48, 48)
+          let max = 0
+          for (let i = 0; i < data.length; i += 4) max = Math.max(max, Math.abs(data[i] - data[i + 2]))
+          return max
+        }
+        const thumb = get('.reel [aria-label="Red & aqua"] img')
+        const src = thumb.src
+        assert(chroma() > 40, 'Expected coloured lighting')
+        const motion = !frame.contentWindow.matchMedia('(prefers-reduced-motion: reduce)').matches
+        const mix = () => Number(frame.contentWindow.getComputedStyle(thumb.nextElementSibling).opacity)
+        const fullColour = chroma()
+        for (const inDialog of [false, true]) {
+          if (inDialog) {
+            byLabel('Browse presets').click()
+            await until(() => find('dialog[open]'), 'Missing presets dialog')
+            Array.from(app().querySelectorAll('.categories button'))
+              .find((b) => b.textContent === 'Daylight')
+              .click()
+          }
+          const toggle = get((inDialog ? '.browse-tools' : '.preset-bar') + ' .neutral')
+          for (const mono of [true, false, true, false]) {
+            toggle.click()
+            await until(
+              () => toggle.getAttribute('aria-pressed') === String(mono),
+              'Toggle did not change',
+            )
+            const transitions = []
+            await until(() => {
+              const progress = mix()
+              if (progress > 0 && progress < 1) transitions.push(chroma())
+              return progress === Number(mono)
+            }, 'Monochrome did not settle')
+            if (motion)
+              assert(
+                transitions.some((v) => v > 4 && v < fullColour - 2),
+                'Missing intermediate colour',
+              )
+            const spread = chroma()
+            assert(mono ? spread < 4 : spread > 40, 'Stale portrait frame, chroma ' + spread)
+            equal(thumb.src, src, 'Thumbnail source changed on toggle')
+            for (const image of app().querySelectorAll('.mono-preview')) {
+              const style = frame.contentWindow.getComputedStyle(image)
+              equal(Number(style.opacity), Number(mono), 'Thumbnail mode')
+            }
+            equal(toggle.getAnimations().length, 0, 'Delayed button feedback')
+          }
+          if (motion) {
+            toggle.click()
+            await until(() => mix() > 0.25 && mix() < 1, 'No partial fade')
+            toggle.click()
+            await until(() => {
+              assert(mix() < 1, 'Reversal flashed to grey')
+              return mix() === 0
+            }, 'No return to colour')
+            equal(chroma(), fullColour, 'Reversal did not restore the original colour')
+          }
+          if (inDialog) get('dialog [aria-label="Close"]').click()
+        }
+        return 'Portrait and thumbnails · 8 switches in both directions'
+      })
+      check('Learn on the fixtures', async () => {
+        get('.reel [aria-label="Three-point"]').click()
+        await until(
+          () => find('.pin-name[aria-label="Select Fill in studio"]'),
+          'Missing three-point rig',
+        )
+        const exportButton = byLabel('Export PNG')
+        const settle = async () => {
+          await until(() => !exportButton.disabled, 'Lesson lights still changing')
+          await afterPaint()
+        }
+        const step = (n, lamp) => byLabel('Step ' + n + ', ' + lamp)
+        const current = (n, lamp) => step(n, lamp).getAttribute('aria-current') === 'step'
+        byLabel('Learn').click()
+        await until(() => find('.lesson-note') && current(1, 'Key'), 'Key did not open')
+        await settle()
+        equal(app().querySelectorAll('.pin-name[data-step]').length, 3, 'Numbered light count')
+        assert(
+          !find('.pin-tools:not([inert]) .pin-solo:not([hidden])'),
+          'Extra studio controls in Learn',
+        )
+        const note = () => get('.lesson-note').textContent
+        const key = note()
+        const buffer = document.createElement('canvas')
+        buffer.width = buffer.height = 48
+        const ctx = buffer.getContext('2d', { willReadFrequently: true })
+        const brightness = () => {
+          ctx.drawImage(portrait, 0, 0, 48, 48)
+          const { data } = ctx.getImageData(0, 0, 48, 48)
+          let total = 0
+          for (let i = 1; i < data.length; i += 4) total += data[i]
+          return total
+        }
+        const levels = [brightness()]
+        const nearControls = () => get('.lesson-foot .advance')
+        assert(!find('.lesson-note button'), 'Unexpected button beside the light')
+        equal(nearControls().textContent, 'Next · Fill', 'Next light')
+        nearControls().click()
+        await until(() => current(2, 'Fill'), 'Fill was not selected')
+        assert(note() !== key, 'The prompt stayed on the key')
+        await until(() => {
+          levels.push(brightness())
+          return !exportButton.disabled
+        }, 'The fill did not finish turning on')
+        await afterPaint()
+        const end = brightness()
+        assert(end > levels[0], 'Adding fill should brighten the portrait')
+        const middle = new Set(levels.filter((n) => n > levels[0] && n < end))
+        if (!frame.contentWindow.matchMedia('(prefers-reduced-motion: reduce)').matches)
+          assert(middle.size >= 2, 'The fill jumped to full power')
+        nearControls().click()
+        await until(() => current(3, 'Rim'), 'Bottom Next did not advance to Rim')
+        equal(nearControls().textContent, 'Finish', 'Finish action')
+        byLabel('Previous step').click()
+        await until(() => current(2, 'Fill'), 'Back did not restore Fill')
+        step(1, 'Key').click()
+        await until(() => current(1, 'Key') && note() === key, 'Key prompt did not return')
+        step(3, 'Rim').click()
+        await until(() => current(3, 'Rim'), 'Rim marker did not select its exercise')
+        nearControls().click()
+        await until(() => !find('.lesson-note') && collapsed(), 'Lesson tools left open')
+        await settle()
+        assert(!find('.pin.off'), 'Exiting Learn changed the original power switches')
+        return 'Three markers · ' + middle.size + ' intermediate fill levels · restored the rig'
+      })
+      check('Arrow keys respect list ends and leave other controls alone', async () => {
+        const current = () => get('.reel button[aria-pressed="true"]')
+        const name = () => current().getAttribute('aria-label')
+        const body = app().body
+        keyboard(body, 'ArrowUp')
+        await afterPaint()
+        equal(name(), 'Three-point', 'Stop at first')
+        keyboard(current(), 'End')
+        await expect(name, 'Blank scene', 'End selects last')
+        keyboard(body, 'ArrowDown')
+        await afterPaint()
+        equal(name(), 'Blank scene', 'Stop at last')
+        keyboard(current(), 'ArrowRight')
+        await afterPaint()
+        equal(name(), 'Blank scene', 'Stop at right edge')
+        keyboard(current(), 'Home')
+        await expect(name, 'Three-point', 'Home selects first')
+        keyboard(byLabel('Monochrome'), 'ArrowDown')
+        await expect(name, 'Rembrandt', 'Global shortcut')
+        keyboard(byLabel('Rotate camera'), 'ArrowUp')
+        keyboard(byLabel('Camera angle value'), 'ArrowUp')
+        keyboard(body, 'ArrowDown', { altKey: true })
+        await afterPaint()
+        equal(name(), 'Rembrandt', 'Protected input')
+        byLabel('Browse presets').click()
+        await until(() => find('dialog[open]'), 'Preset browser missing')
+        keyboard(byLabel('Search presets'), 'ArrowDown')
+        await afterPaint()
+        equal(name(), 'Rembrandt', 'Search input')
+        get('dialog [aria-label="Close"]').click()
+        await until(() => !find('dialog[open]'), 'Preset browser still open')
+        keyboard(current(), 'ArrowUp')
+        await expect(name, 'Three-point', 'Exactly one step from strip')
+        equal(app().activeElement, current(), 'Thumbnail focus')
+        keyboard(current(), 'ArrowLeft')
+        await afterPaint()
+        equal(name(), 'Three-point', 'Stop at left edge')
+        keyboard(current(), 'ArrowRight')
+        await expect(name, 'Rembrandt', 'Next thumbnail')
+        keyboard(current(), 'ArrowLeft')
+        await expect(name, 'Three-point', 'Previous thumbnail')
+        get('.studio-area .reset-all').click()
+        return 'Up and down · stop at both ends · focus · slider and search protection'
+      })
+      check('Responsive preset strip', async () => {
+        const rail = byLabel('Lighting presets')
+        const bounds = () => rail.getBoundingClientRect()
+        const selected = () => get('.reel button[aria-pressed="true"]').getBoundingClientRect()
+        const revealed = () => selected().left >= bounds().left && selected().right <= bounds().right
+        const before = frame.style.cssText
+        function swipe(target, dx, dy) {
+          const send = (type, x, y) => {
+            const event = new frame.contentWindow.Event(type, { bubbles: true })
+            const points = [{ clientX: x, clientY: y }]
+            Object.assign(event, {
+              touches: type === 'touchstart' ? points : [],
+              changedTouches: points,
+            })
+            target.dispatchEvent(event)
+          }
+          send('touchstart', 100, 100)
+          send('touchend', 100 + dx, 100 + dy)
+        }
+        try {
+          for (const [w, h] of [
+            [768, 860],
+            [640, 768],
+            [390, 844],
+            [844, 390],
+            [320, 568],
+          ]) {
+            frame.style.width = w + 'px'
+            frame.style.height = h + 'px'
+            await afterPaint()
+            assert(
+              rail.clientWidth > 0 && rail.scrollWidth > rail.clientWidth,
+              'Missing horizontal strip at ' + w,
+            )
+            assert(
+              bounds().top >= portrait.getBoundingClientRect().bottom - 1,
+              'Strip overlaps David at ' + w,
+            )
+            assert(app().documentElement.scrollWidth <= w, 'Page overflow at ' + w)
+            keyboard(get('.reel button[aria-pressed="true"]'), 'End')
+            await until(() => rail.scrollLeft > 0 && revealed(), 'Blank scene off screen at ' + w)
+            keyboard(get('.reel button[aria-pressed="true"]'), 'Home')
+            await until(() => rail.scrollLeft === 0 && revealed(), 'First preset off screen at ' + w)
+            const toggle = get('.strip-toggle')
+            if (toggle.offsetWidth) {
+              const height = portrait.clientHeight
+              swipe(rail, -110, 31)
+              await afterPaint()
+              assert(rail.offsetWidth, 'Sideways swipe closed the strip')
+              swipe(rail, 5, 60)
+              await until(() => !rail.offsetWidth, 'Swipe down did not hide the strip')
+              swipe(toggle, 0, -60)
+              await until(() => rail.offsetWidth, 'Swipe up did not reopen the strip')
+              toggle.click()
+              await until(() => !rail.offsetWidth && portrait.clientHeight > height, 'Cannot hide strip')
+              assert(!find('dialog[open]'), 'Presets opened a dialog')
+              toggle.click()
+              await until(() => rail.offsetWidth && revealed(), 'Cannot restore strip')
+            } else
+              assert(
+                find('.light-editor').offsetWidth && find('.studio-box').offsetWidth,
+                'Missing split view',
+              )
+          }
+        } finally {
+          frame.style.cssText = before
+        }
+        return 'Split window, phone, landscape and small phone'
+      })
+      check('Resize the portrait and studio', async () => {
+        const handle = byLabel('Resize portrait and studio')
+        const before = frame.style.cssText
+        const width = () => portrait.clientWidth
+        const studio = get('.studio-box canvas')
+        const selected = () => get('.reel button[aria-pressed="true"]').getAttribute('aria-label')
+        const preset = selected()
+        supportSyntheticCapture(handle)
+        try {
+          frame.style.width = '1280px'
+          frame.style.height = '720px'
+          await afterPaint()
+          const initial = width()
+          const right = studio.clientWidth
+          const resolution = portrait.width
+          const bounds = handle.getBoundingClientRect()
+          equal(bounds.height, 720, 'Drag anywhere on seam')
+          equal(Math.round(bounds.left + bounds.width / 2), initial, 'Grip centred on seam')
+          const drag = touch(handle, 3)
+          drag.move(-120)
+          await afterPaint()
+          equal(width(), initial - 120, 'Portrait follows pointer')
+          equal(studio.clientWidth, right + 120, 'Studio fills freed space')
+          equal(portrait.width, resolution, 'Reuse portrait buffer during drag')
+          drag.end()
+          await afterPaint()
+          assert(portrait.width < resolution, 'Portrait resolution not updated after release')
+          equal(selected(), preset, 'Preset changed during resize')
+          const cancel = touch(handle)
+          cancel.move(-75)
+          await afterPaint()
+          cancel.end('pointercancel')
+          await afterPaint()
+          equal(width(), initial - 120, 'Cancelled drag')
+          keyboard(handle, 'ArrowRight')
+          await afterPaint()
+          equal(width(), initial - 110, 'Keyboard adjustment')
+          handle.dispatchEvent(new frame.contentWindow.MouseEvent('dblclick', { bubbles: true }))
+          await afterPaint()
+          equal(width(), initial, 'Default split')
+          for (const [w, h] of [
+            [842, 860],
+            [640, 768],
+            [844, 390],
+          ]) {
+            frame.style.width = w + 'px'
+            frame.style.height = h + 'px'
+            await afterPaint()
+            keyboard(handle, 'End')
+            await afterPaint()
+            const reset = get('.studio-area .reset-all').getBoundingClientRect()
+            assert(reset.width && reset.right <= w, 'Reset clipped at ' + w)
+            keyboard(handle, 'Home')
+            await afterPaint()
+            assert(width() >= 270 && width() < w / 2, 'Portrait width at ' + w)
+          }
+          frame.style.width = '390px'
+          frame.style.height = '844px'
+          await afterPaint()
+          equal(handle.offsetWidth, 0, 'No vertical divider when stacked')
+        } finally {
+          keyboard(handle, 'Enter')
+          frame.style.cssText = before
+        }
+        return 'Drag, cancel, reset, keyboard, narrow and stacked views'
+      })
+      let passed = 0
+      try {
+        for (const { name, run } of checks) {
+          report.textContent = 'Checking ' + name.toLowerCase() + '…'
+          const row = document.createElement('li'),
+            badge = document.createElement('b'),
+            detail = document.createElement('small')
+          document.querySelector('ol').append(row)
+          row.append(badge, name, detail)
+          badge.textContent = 'RUNNING'
+          try {
+            detail.textContent = await run()
+            if (appError) throw appError
+            badge.textContent = 'PASS'
+            badge.dataset.state = 'pass'
+            passed++
+          } catch (error) {
+            badge.textContent = 'FAIL'
+            badge.dataset.state = 'fail'
+            detail.textContent = error.message
+            throw error
+          }
+        }
+        report.dataset.state = 'pass'
+        report.textContent = 'PASS · ' + passed + ' of ' + checks.length
+      } catch (error) {
+        report.dataset.state = 'fail'
+        report.textContent = 'FAIL · ' + passed + ' passed · ' + error.message
+      } finally {
+        restore.forEach((cleanup) => cleanup())
+        document.body.setAttribute('aria-busy', 'false')
+        document.title = report.textContent + ' · Lumen'
+        rerun.disabled = false
+      }
+    </script>
+  </body>
+</html>

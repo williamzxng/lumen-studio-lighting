@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Extended edit and resource checks · Lumen</title>
+  <style>
+    body {
+      font: 14px/1.6 system-ui;
+      background: #17191d;
+      color: #eee;
+    }
+    #views {
+      display: flex;
+    }
+    #portrait {
+      width: 675px;
+      height: 746px;
+    }
+    #studio {
+      width: 510px;
+      height: 560px;
+    }
+    #pins {
+      visibility: hidden;
+    }
+  </style>
+  <output>Loading…</output>
+  <pre></pre>
+  <section id="views"><canvas id="portrait"></canvas><canvas id="studio"></canvas></section>
+  <div id="pins"></div>
+  <div></div>
+  <script type="module">
+    import { Portrait } from '../src/scene/Portrait'
+    import { Studio } from '../src/scene/Studio'
+    import { presets, neutralRig, modifier } from '../src/lighting'
+    const canvas = document.querySelector('#portrait'),
+      output = document.querySelector('output'),
+      log = document.querySelector('pre')
+    const studio = new Studio(document.querySelector('#studio'), document.querySelector('#pins'), {
+      select() {},
+      move() {},
+      release() {},
+    })
+    const raf = () => new Promise(requestAnimationFrame)
+    let resolve,
+      frames = 0
+    const ready = new Promise((r) => (resolve = r))
+    const portrait = new Portrait(canvas, presets[0], (state) => {
+      if (state === 'ready') {
+        frames++
+        resolve()
+      }
+      if (state === 'error') output.textContent = 'Failed to load'
+    })
+    await ready
+    while (!studio.head) await raf()
+    const gl = canvas.getContext('webgl2')
+    const memory = () => {
+      const usage = [portrait, studio].map((s) => s.renderer.info)
+      const count = (key) => usage.reduce((n, i) => n + i.memory[key], 0)
+      return [count('geometries'), count('textures'), usage.reduce((n, i) => n + i.programs.length, 0)]
+    }
+    const snap = () => {
+      const data = new Uint8Array(224 * 224 * 4)
+      gl.readPixels(
+        (canvas.width >> 1) - 112,
+        (canvas.height >> 1) - 112,
+        224,
+        224,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        data,
+      )
+      if (gl.getError() || !data.some((v, i) => i % 4 !== 3 && v > 16)) throw Error('Empty image')
+      return data
+    }
+    const diff = (a, b) => a.reduce((n, v, i) => n + (v !== b[i]), 0)
+    const rigs = presets.map((p) =>
+      p.id === 'cover' ? { ...p, lights: [...p.lights, modifier('Reflector', 6, p.lights[0])] } : p,
+    )
+    const refresh = (rig) => {
+      studio.update(rig, rig.lights[0].id)
+      portrait.update(rig)
+      return raf()
+    }
+    async function measure() {
+      await refresh(rigs[0])
+      const reference = snap()
+      let changed = 0,
+        draws = 0,
+        inputs = 0
+      const stats = []
+      for (let cycle = 0; cycle < 4; cycle++) {
+        const durations = []
+        const before = frames
+        const t = performance.now()
+        // Each pass starts from Three-point. Begin with Rembrandt so the
+        // first input is a real change, not the same scene object again.
+        for (const [index, source] of [...rigs.slice(1), rigs[0]].entries()) {
+          output.textContent = 'Pass ' + (cycle + 1) + ' / 4 · ' + source.name
+          const p = cycle % 2 === 0 ? source : neutralRig(source)
+          const [key, ...rest] = p.lights
+          let last = await refresh(p)
+          inputs++
+          for (let i = 1; i <= 8; i++) {
+            const f = (index % 2 ? 1 : -1) * i * 0.6
+            const rig = {
+              ...p,
+              turn: p.turn + f,
+              zoom: 110 + i,
+              lights: [{ ...key, azimuth: key.azimuth + f, power: key.power * (1 - i * 0.02) }, ...rest],
+            }
+            const now = await refresh(rig)
+            inputs++
+            durations.push(now - last)
+            last = now
+          }
+        }
+        await refresh(rigs[0])
+        inputs++
+        draws += frames - before
+        const delta = diff(reference, snap())
+        changed += delta
+        const rate = ((rigs.length * 9 + 1) * 1000) / (performance.now() - t)
+        durations.sort((a, b) => a - b)
+        const usage = memory()
+        stats.push(usage)
+        log.textContent +=
+          'Pass ' +
+          (cycle + 1) +
+          ' · ' +
+          rate.toFixed(1) +
+          ' fps · p95 ' +
+          durations[Math.floor(durations.length * 0.95)].toFixed(1) +
+          ' ms · geometry, textures, programs ' +
+          usage.join(', ') +
+          ' · return ' +
+          delta +
+          ' changed bytes\n'
+      }
+      const steady = stats.at(-1).every((v, i) => v <= stats[1][i])
+      output.textContent =
+        'Done · ' +
+        (draws === inputs && !changed && steady ? 'PASS' : 'FAIL') +
+        ' · ' +
+        draws +
+        ' draws / ' +
+        inputs +
+        ' updates · ' +
+        changed +
+        ' changed bytes after return · resources ' +
+        (steady ? 'stable' : 'increased')
+    }
+    measure().catch((e) => (output.textContent = 'Failed · ' + e.message))
+  </script>
+</html>

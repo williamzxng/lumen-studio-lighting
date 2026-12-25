@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Studio finish checks · Lumen</title>
+  <style>
+    body {
+      background: #15171a;
+      color: #ececef;
+      font: 14px system-ui;
+      margin: 18px;
+    }
+    main {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 3px;
+    }
+    aside {
+      position: fixed;
+      left: -2000px;
+    }
+    canvas {
+      width: 100%;
+      display: block;
+    }
+    aside canvas {
+      width: 480px;
+      height: 320px;
+    }
+    p {
+      margin: 0 0 12px;
+    }
+    output {
+      color: #ffd2a2;
+    }
+  </style>
+  <aside>
+    <canvas></canvas>
+    <div></div>
+  </aside>
+  <output>Loading…</output>
+  <section></section>
+  <main></main>
+  <script type="module">
+    import * as T from 'three'
+    import { Studio } from '../src/scene/Studio.ts'
+    import { presets, portraitCamera, newLamp } from '../src/lighting.ts'
+
+    const frame = () => new Promise(requestAnimationFrame)
+    const result = document.querySelector('output')
+    const s = new Studio(document.querySelector('aside canvas'), document.querySelector('aside div'), {
+      select() {},
+      move() {},
+      release() {},
+    })
+    const { renderer, scene, photo } = s
+    const rig = presets.find((p) => p.id === 'aqua')
+    s.update(rig, '')
+    while (!s.head || s.feed.dirty) await frame()
+    const plinth = scene.getObjectByName('Stone pedestal')
+    const camera = new T.PerspectiveCamera(23, 1.5, 0.02, 75)
+    const [x, y, z] = portraitCamera
+    const canvas = document.createElement('canvas')
+    canvas.width = 480
+    canvas.height = 320
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    const info = document.querySelector('section')
+    const samples = document.querySelector('main')
+    const n = 48
+    const compare = (a, b) => {
+      let diff = 0
+      for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) diff++
+      return diff
+    }
+    const key = { ...newLamp('Octabox', 1), color: '#ff7859', azimuth: 0, height: 1.46, distance: 1.35 }
+    const single = { ...rig, lights: [key] }
+    let fail = false,
+      examined = 0
+    // Render the very same angles in both directions. Readbacks force GPU
+    // synchronization, so this is a stability check and cannot measure speed.
+    async function sweep(name, aim, span, yaw, tilt, angle, update) {
+      const states = new Map()
+      const target = new T.Vector3(...aim)
+      const radius = (span * 0.5) / Math.tan((camera.fov * Math.PI) / 360)
+      let previous,
+        held = 0,
+        returned = 0,
+        active = 0
+      const view = samples.appendChild(document.createElement('canvas'))
+      view.setAttribute('aria-label', name)
+      view.width = canvas.width
+      view.height = canvas.height
+      const preview = view.getContext('2d')
+      const draw = () => {
+        renderer.render(scene, camera)
+        ctx.drawImage(renderer.domElement, 0, 0, canvas.width, canvas.height)
+        preview.drawImage(canvas, 0, 0)
+        return ctx.getImageData(0, 0, canvas.width, canvas.height).data
+      }
+      cancelAnimationFrame(s.raf)
+      s.raf = 0
+      renderer.setPixelRatio(1)
+      renderer.setSize(480, 320, false)
+      renderer.shadowMap.needsUpdate = true
+      s.feed.render(renderer)
+      for (let i = 0; i <= 2 * n; i++) {
+        const k = Math.min(i, 2 * n - i)
+        const a = yaw + angle * (k / n - 0.5)
+        camera.position
+          .setFromSphericalCoords(radius, T.MathUtils.degToRad(90 - tilt), T.MathUtils.degToRad(a))
+          .add(target)
+        camera.lookAt(target)
+        update?.(k / n)
+        await frame()
+        const data = draw()
+        if (previous && compare(data, previous) > 0) active++
+        if (i <= n) states.set(k, data)
+        else returned += compare(data, states.get(k))
+        previous = data
+        if (k === 0 || k === n) {
+          await frame()
+          held += compare(data, draw())
+        }
+        examined++
+        result.textContent = name + ' · ' + (i + 1) + ' / ' + (2 * n + 1)
+      }
+      const gl = renderer.getContext().getError()
+      fail ||= !!(held || returned || gl || active !== 2 * n)
+      info.appendChild(document.createElement('p')).textContent =
+        name +
+        ' · ' +
+        active +
+        ' visible changes · ' +
+        held +
+        ' bytes changed while held · ' +
+        returned +
+        ' changed on return · GL ' +
+        gl
+    }
+    for (const lamp of s.lamps) lamp.group.visible = false
+    s.head.visible = plinth.visible = false
+    await sweep('Camera and lens', [x, y, z - 0.07], 0.64, -39, 12, 92)
+    photo.visible = false
+    s.head.visible = plinth.visible = true
+    await sweep('Marble and flutes', [0, 0.77, 0], 0.71, 8, 14, 112)
+    s.update(single, '')
+    s.head.visible = plinth.visible = photo.visible = false
+    const lamp = s.lamps[0]
+    lamp.group.visible = true
+    const pivot = lamp.group.getObjectByName('Tilt pivot').position.toArray()
+    await sweep('Octabox and power display', pivot, 0.42, -22, 8, 56, (t) =>
+      lamp.update({ ...key, power: Math.round(8 + 192 * t) }, false),
+    )
+    for (const [type, span] of [
+      ['Octabox', 1.085],
+      ['Stripbox', 0.96],
+      ['Softbox', 0.8],
+      ['Fresnel', 0.49],
+      ['LED panel', 0.445],
+      ['Tube', 0.76],
+      ['Bare bulb', 0.198],
+      ['Reflector', 0.98],
+      ['Black flag', 0.554],
+    ]) {
+      const source = {
+        ...newLamp(type, 1),
+        azimuth: 0,
+        height: 1.46,
+        distance: 1.35,
+        color: type === 'Black flag' ? '#111111' : '#bbdeff',
+      }
+      s.update({ ...rig, lights: [source] }, '')
+      s.head.visible = plinth.visible = photo.visible = false
+      // The yoke of the previous light sits behind its diffuser. Always
+      // reframe on the emitter itself, even for the smallest source.
+      const lens = s.lamps[0].pivot.getWorldPosition(new T.Vector3())
+      await sweep(type + ' · face', lens.toArray(), span, type === 'Bare bulb' ? 119 : 167, 7, 72)
+    }
+    s.dispose()
+    result.textContent = (fail ? 'FAIL' : 'PASS') + ' · ' + examined + ' frames tested'
+  </script>
+</html>

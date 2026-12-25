@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Grazing rays at the plinth · Lumen</title>
+  <style>
+    body {
+      background: #16171a;
+      color: #eee;
+      font: 15px/1.5 system-ui;
+      padding: 18px;
+    }
+    canvas {
+      display: block;
+      margin-top: 14px;
+      width: min(100%, 1028px);
+      height: 100px;
+      image-rendering: pixelated;
+    }
+  </style>
+  <output>Checking pedestal shadows…</output>
+  <canvas></canvas>
+  <p>
+    Each row should be solid white. A dark mark means the plinth blocked a clear ray or missed a real
+    hit.
+  </p>
+  <script type="module">
+    import * as T from 'three'
+    import shared from '../src/scene/light.glsl?raw'
+    import field from '../src/scene/field.glsl?raw'
+    import { plinthRadius } from '../src/lighting.ts'
+    const status = document.querySelector('output')
+    const width = 257,
+      height = 6
+    const renderer = new T.WebGLRenderer({ canvas: document.querySelector('canvas') })
+    renderer.setSize(width, height, false)
+    const material = new T.ShaderMaterial({
+      vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
+      uniforms: { plinthRadius: { value: plinthRadius } },
+      fragmentShader:
+        shared +
+        field +
+        `
+        void main(){
+          float angle=(gl_FragCoord.x-128.5)*.000002;
+          int row=int(gl_FragCoord.y);
+          // Cross both guard thresholds around horizontal. Starting inside
+          // the projected column used to leave a dotted stripe on the cheek.
+          vec3 p=vec3(.03,1.45,.115);
+          vec3 l=normalize(vec3(.77,angle,.63));
+          float limit=1.25;
+          bool hit=false;
+          if(row==1)p.y=-.015;
+          if(row==2){p.x=.55;l=normalize(vec3(-1.,angle,-.18));}
+          if(row==3){l=normalize(vec3(angle,-1.,0.));hit=true;}
+          if(row==4){l=normalize(vec3(angle,-1.,0.));limit=.18;}
+          if(row==5){p=vec3(.55,.41,.0);l=normalize(vec3(-1.,angle,0.));hit=true;}
+          float visible=baseShadow(p,l,limit,.016);
+          float correct=hit?1.-visible:visible;
+          gl_FragColor=vec4(vec3(correct),1.);
+        }`,
+    })
+    const quad = new T.Mesh(new T.PlaneGeometry(2, 2), material)
+    quad.frustumCulled = false
+    renderer.render(quad, new T.Camera())
+    const gl = renderer.getContext()
+    const pixels = new Uint8Array(4 * width * height)
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+    let failures = 0
+    for (let i = 0; i < pixels.length; i += 4) if (pixels[i] !== 255) failures++
+    const error = gl.getError()
+    status.textContent =
+      (failures || error ? 'FAIL' : 'PASS') +
+      ' · ' +
+      width * height +
+      ' rays · ' +
+      failures +
+      ' incorrect · GL ' +
+      error
+    quad.geometry.dispose()
+    material.dispose()
+    renderer.dispose()
+  </script>
+</html>

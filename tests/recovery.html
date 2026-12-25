@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Graphics context recovery · Lumen</title>
+  <style>
+    body {
+      font: 15px/1.5 system-ui;
+      color: #eee;
+      background: #16181c;
+    }
+    canvas {
+      width: 500px;
+      height: 470px;
+    }
+    section {
+      display: flex;
+      position: relative;
+    }
+    #pins {
+      visibility: hidden;
+    }
+  </style>
+  <output>Loading…</output>
+  <pre></pre>
+  <section><canvas id="editor"></canvas><canvas id="studio"></canvas></section>
+  <div id="pins"></div>
+  <div></div>
+  <script type="module">
+    import { Portrait } from '../src/scene/Portrait'
+    import { Studio } from '../src/scene/Studio'
+    import { presets } from '../src/lighting'
+    const status = document.querySelector('output'),
+      log = document.querySelector('pre')
+    const canvas = document.querySelector('#editor')
+    const lampCanvas = document.querySelector('#studio')
+    const rig = { ...presets.find((r) => r.id === 'aqua'), turn: 32, zoom: 132 }
+    const raf = () => new Promise(requestAnimationFrame)
+    const once = (target, event) =>
+      new Promise((resolve) => target.addEventListener(event, resolve, { once: true }))
+    let signal
+    const first = new Promise((r) => (signal = r))
+    const portrait = new Portrait(canvas, rig, (state) => {
+      if (state === 'ready') signal()
+      if (state === 'error') status.textContent = 'Failed to load'
+    })
+    const studio = new Studio(lampCanvas, document.querySelector('#pins'), {
+      select() {},
+      move() {},
+      release() {},
+    })
+    studio.update(rig, rig.lights[0].id)
+    const snapshot = (target) => {
+      const gl = target.getContext('webgl2')
+      const bytes = new Uint8Array(target.width * target.height * 4)
+      gl.readPixels(0, 0, target.width, target.height, gl.RGBA, gl.UNSIGNED_BYTE, bytes)
+      const err = gl.getError()
+      if (err) throw Error('Readback failed at ' + target.id + ' · GL ' + err)
+      return bytes
+    }
+    const photographSet = () => {
+      // Read the studio before its non-preserved buffer is cleared.
+      studio.paint()
+      return snapshot(lampCanvas)
+    }
+    const delta = (a, b) => a.reduce((n, x, i) => n + (x !== b[i]), 0)
+    async function restore(target) {
+      const ext = target.getContext('webgl2').getExtension('WEBGL_lose_context')
+      if (!ext) throw Error('Context loss simulation unavailable')
+      const lost = once(target, 'webglcontextlost')
+      ext.loseContext()
+      await lost
+      await raf()
+      const recovered = once(target, 'webglcontextrestored')
+      ext.restoreContext()
+      await recovered
+      await raf()
+      await raf()
+    }
+    async function run() {
+      await first
+      while (!studio.head) await raf()
+      await raf()
+      const initial = snapshot(canvas)
+      const set = photographSet()
+      if (!initial.some((v, i) => i % 4 !== 3 && v > 32)) throw Error('Empty portrait')
+      status.textContent = 'Restarting portrait context…'
+      await restore(canvas)
+      const recovered = snapshot(canvas)
+      const change = delta(initial, recovered)
+      log.textContent += 'Recovered portrait · ' + change + ' different bytes\n'
+      const edit = new Promise((r) => (signal = r))
+      portrait.update({ ...rig, lights: rig.lights.map((v, i) => (i ? v : { ...v, power: 18 })) })
+      await edit
+      const changed = delta(recovered, snapshot(canvas))
+      const back = new Promise((r) => (signal = r))
+      portrait.update(rig)
+      await back
+      const repeat = delta(initial, snapshot(canvas))
+      log.textContent +=
+        'Follow-up edit · ' + changed + ' changed bytes · return ' + repeat + ' different bytes\n'
+      status.textContent = 'Restarting studio context…'
+      await restore(lampCanvas)
+      const setChange = delta(set, photographSet())
+      log.textContent += 'Recovered studio · ' + setChange + ' different bytes\n'
+      status.textContent =
+        'Done · ' + (!change && !repeat && changed > 10000 && !setChange ? 'PASS' : 'FAIL')
+    }
+    run().catch((e) => (status.textContent = 'Failed · ' + e.message))
+  </script>
+</html>

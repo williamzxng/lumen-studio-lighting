@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Live camera monitor · Lumen</title>
+  <link rel="stylesheet" href="../src/style.css" />
+  <style>
+    body {
+      padding: 12px;
+      overflow: auto;
+    }
+    .studio-box {
+      width: min(510px, 95vw);
+      height: 440px;
+    }
+    output {
+      display: block;
+      margin: 6px 0 12px;
+    }
+    #lcd {
+      position: static;
+      transform: scaleY(-1);
+      width: 256px;
+      height: 150px;
+    }
+  </style>
+  <output>Loading studio…</output>
+  <canvas id="lcd"></canvas>
+  <div class="studio-box">
+    <canvas></canvas>
+    <div class="markers"></div>
+    <div class="studio-hint"></div>
+  </div>
+  <script type="module">
+    import { Studio } from '../src/scene/Studio.ts'
+    import { Quaternion } from 'three'
+    import { neutralRig, presets } from '../src/lighting.ts'
+    const canvas = document.querySelector('.studio-box canvas')
+    const output = document.querySelector('output')
+    let moved,
+      isolated = false
+    const studio = new Studio(canvas, document.querySelector('.markers'), {
+      select() {},
+      move(id, patch) {
+        moved = { id, ...patch }
+      },
+      isolate() {
+        isolated = true
+      },
+      release() {},
+    })
+    const frame = () => new Promise(requestAnimationFrame)
+    const preset = presets.find((p) => p.id === 'aqua')
+    const draw = (rig) => studio.update(rig, rig.lights[0].id)
+    draw(preset)
+    while (!studio.head || !studio.displayed || studio.feed.dirty) await frame()
+    const target = studio.feed.target
+    const lcd = document.querySelector('#lcd')
+    lcd.width = target.width
+    lcd.height = target.height
+    const ctx = lcd.getContext('2d')
+    // Read back only in this test. The application samples the texture directly.
+    const capture = () => {
+      const data = new Uint8Array(target.width * target.height * 4)
+      studio.renderer.readRenderTargetPixels(target, 0, 0, target.width, target.height, data)
+      ctx.putImageData(
+        new ImageData(new Uint8ClampedArray(data.buffer), target.width, target.height),
+        0,
+        0,
+      )
+      return data
+    }
+    output.textContent = 'Checking consecutive monitor frames…'
+    const start = capture()
+    // No frame wait. The miniature must switch with the portrait and button.
+    draw(neutralRig(preset))
+    const grey = capture()
+    draw(preset)
+    const immediate =
+      grey.some((v, j) => v !== start[j]) &&
+      grey.every((v, j) => j % 4 !== 0 || Math.abs(v - grey[j + 2]) <= 1) &&
+      capture().every((v, j) => v === start[j])
+    studio.update(preset, '')
+    await frame()
+    const clear =
+      !studio.aim.visible &&
+      !studio.beam.visible &&
+      studio.lamps.every((lamp) => !lamp.collar.visible) &&
+      capture().every((v, j) => v === start[j])
+    let prev = start,
+      aimError = 0,
+      changed = 0
+    for (let i = 1; i <= 36; i++) {
+      const turn = Math.min(i, 12) * 3
+      const cameraAngle = Math.max(0, Math.min(i - 12, 12)) * 3
+      const lights = preset.lights.map((l, j) =>
+        j ? l : { ...l, power: l.power * (1 - Math.max(i - 24, 0) / 14) },
+      )
+      draw({ ...preset, turn, cameraAngle, lights })
+      await frame()
+      const aim = studio.photo.body.getWorldQuaternion(new Quaternion())
+      aimError = Math.max(aimError, aim.angleTo(studio.feed.camera.quaternion))
+      const next = capture()
+      if (next.some((v, j) => v !== prev[j])) changed++
+      prev = next
+    }
+    draw(preset)
+    await frame()
+    const diff = capture().reduce((n, v, j) => n + Number(v !== start[j]), 0)
+    // Dispatch real canvas events over a gap between the feet of the key.
+    // Synthetic events cannot capture the browser's physical pointer.
+    canvas.setPointerCapture = () => {}
+    const point = studio.lamps[0].foot.clone().setY(0)
+    point.z += 0.19
+    point.x += 0.08
+    point.project(studio.camera)
+    const rect = canvas.getBoundingClientRect()
+    const emit = (type, dx) =>
+      canvas.dispatchEvent(
+        new PointerEvent(type, {
+          pointerId: 42,
+          pointerType: 'mouse',
+          isPrimary: true,
+          clientX: rect.left + ((1 + point.x) * rect.width) / 2 + dx,
+          clientY: rect.top + ((1 - point.y) * rect.height) / 2,
+          bubbles: true,
+          cancelable: true,
+          buttons: type === 'pointerup' ? 0 : 1,
+        }),
+      )
+    emit('pointerdown', 0)
+    const mode = studio.drag?.motion.mode
+    emit('pointermove', 32)
+    emit('pointerup', 32)
+    delete canvas.setPointerCapture
+    const key = preset.lights[0]
+    const dragged =
+      mode === 'base' &&
+      !isolated &&
+      moved?.id === key.id &&
+      Math.abs(moved.azimuth - key.azimuth) > 1 &&
+      Math.abs(moved.distance - key.distance) > 0.01 &&
+      (moved.height ?? key.height) === key.height
+    // Compare the default foreground cutaway with a solid softbox.
+    // This studio-only layer must never change the monitor feed.
+    draw({ ...preset, lights: [{ ...key, azimuth: 0, height: 1.77, distance: 0.9, size: 80 }] })
+    const gl = studio.renderer.getContext()
+    async function sample(visible) {
+      studio.head.cutaway.visible = visible
+      studio.draw()
+      await frame()
+      const { drawingBufferWidth: w, drawingBufferHeight: h } = gl
+      const pixels = new Uint8Array(w * h * 4)
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
+      return pixels
+    }
+    const cutaway = await sample(studio.head.cutaway.visible)
+    const feed = capture()
+    const solid = await sample(false)
+    const unchanged = capture().every((v, j) => v === feed[j])
+    const restored = await sample(true)
+    const overlap = solid.reduce((n, v, j) => n + Number(v !== cutaway[j]), 0)
+    const fixtures = overlap > 100 && unchanged && restored.every((v, j) => v === cutaway[j])
+    draw(preset)
+    await frame()
+    const error = gl.getError()
+    output.textContent =
+      (changed === 36 && !diff && !error && dragged && aimError < 1e-5 && fixtures && clear && immediate
+        ? 'PASS'
+        : 'FAIL') +
+      ' · unobstructed ' +
+      clear +
+      ' · immediate Monochrome ' +
+      immediate +
+      ' · camera alignment ' +
+      (aimError < 1e-5) +
+      ' · fixtures ' +
+      fixtures +
+      ' (' +
+      overlap +
+      ' bytes)' +
+      ' · ' +
+      changed +
+      '/36 monitor updates · bytes changed on reset ' +
+      diff +
+      ' · drag ' +
+      mode +
+      ' ' +
+      dragged +
+      ' · GL error ' +
+      error
+  </script>
+</html>

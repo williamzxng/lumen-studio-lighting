@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.DS_Store
+*.log
+__pycache__/
+.publish/
+
+# Local environment, planning notes and promotional media
+.env
+.env.*
+!.env.example
+.npmrc
+*.pem
+*.key
+/LUMEN_UPDATE_PROMPT.md
+/showcase/

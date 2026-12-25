@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Uncapped portrait throughput · Lumen</title>
+  <style>
+    body {
+      font: 15px/1.5 monospace;
+      background: #151619;
+      color: #ddd;
+    }
+    output,
+    pre {
+      display: block;
+      white-space: pre-wrap;
+    }
+    canvas {
+      width: 679px;
+      height: 955px;
+    }
+  </style>
+  <output>Loading the portrait…</output>
+  <pre></pre>
+  <canvas></canvas>
+  <script type="module">
+    import { Portrait } from '../src/scene/Portrait'
+    import { presets, modifier } from '../src/lighting'
+    const canvas = document.querySelector('canvas')
+    const status = document.querySelector('output')
+    const results = document.querySelector('pre')
+    const load = performance.now()
+    const rig = presets[0]
+    let initial
+    const loaded = new Promise((r) => (initial = r))
+    const portrait = new Portrait(canvas, rig, (state) => {
+      if (state === 'ready') initial()
+      if (state === 'error') status.textContent = 'Failed to load'
+    })
+    await loaded
+    const gl = canvas.getContext('webgl2')
+    const pixel = new Uint8Array(4)
+    // Finish the entire batch before timing the next one. Only the test
+    // synchronises with the GPU. The editor never blocks on readPixels.
+    const finish = () => {
+      gl.readPixels(canvas.width >> 1, canvas.height >> 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
+      if (gl.getError() || !pixel.slice(0, 3).some(Boolean)) throw Error('Blank render')
+    }
+    finish()
+    results.textContent =
+      canvas.width +
+      ' × ' +
+      canvas.height +
+      ' · load to first frame ' +
+      Math.round(performance.now() - load) +
+      ' ms\n'
+    const cover = presets.find((p) => p.id === 'cover')
+    const lamps = [...cover.lights, modifier('Reflector', 6, cover.lights[0])]
+    const light = (patch) => ({
+      ...rig,
+      lights: [{ ...rig.lights[0], ...patch }, ...rig.lights.slice(1)],
+    })
+    const hard = presets.find((p) => p.id === 'hard')
+    const spots = Array.from({ length: 6 }, (_, i) => ({
+      ...hard.lights[0],
+      id: 'spot-' + i,
+      azimuth: -160 + i * 56,
+      height: 1.55 + 0.125 * i,
+      power: 43,
+    }))
+    const narrow = spots.map((light) => ({ ...light, beam: 10 }))
+    const tests = {
+      exposure: (n) => ({ ...rig, exposure: Math.sin(n * 0.35) * 0.2 }),
+      power: (n) => light({ power: 80 + n }),
+      move: (n) => light({ azimuth: -56 + n }),
+      turn: (n) => ({ ...rig, turn: rig.turn + n }),
+      zoom: (n) => ({ ...rig, zoom: 100 + n }),
+      six: (n) => ({ ...cover, lights: lamps, turn: cover.turn + n }),
+      sixSpots: (n) => ({ ...hard, lights: spots, turn: hard.turn + n }),
+      sixNarrow: (n) => ({ ...hard, lights: narrow, turn: hard.turn + n }),
+      spotMove: (n) => ({ ...hard, lights: [{ ...spots[0], azimuth: -67 + n }, ...spots.slice(1)] }),
+    }
+    const raf = () => new Promise(requestAnimationFrame)
+    for (const [key, change] of Object.entries(tests)) {
+      status.textContent = 'Measuring ' + key
+      const times = []
+      const size = 6
+      for (let batch = -1; batch < 7; batch++) {
+        await raf()
+        const t = performance.now()
+        for (let frame = 0; frame < size; frame++) {
+          portrait.update(change((batch * size + frame) * 0.55))
+          portrait.flushEdit()
+        }
+        finish()
+        if (batch >= 0) times.push((performance.now() - t) / size)
+      }
+      times.sort((a, b) => a - b)
+      results.textContent +=
+        key.padEnd(10) +
+        ' ' +
+        times[3].toFixed(2) +
+        ' ms/frame median · ' +
+        times[0].toFixed(2) +
+        ' – ' +
+        times[6].toFixed(2) +
+        '\n'
+    }
+    status.textContent =
+      'Done · seven batches of six frames per action · CPU + GPU · excludes the diagram'
+  </script>
+</html>

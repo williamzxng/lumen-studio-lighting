@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Cast shadows on the cyclorama · Lumen</title>
+  <style>
+    body {
+      background: #17181d;
+      color: #fff;
+      font: 14px/1.5 system-ui;
+      margin: 16px;
+    }
+    section {
+      display: flex;
+      gap: 12px;
+    }
+    canvas {
+      width: 544px;
+      height: 378px;
+    }
+  </style>
+  <output>Loading…</output>
+  <pre></pre>
+  <section>
+    <canvas id="wall" aria-label="Only the backdrop"></canvas>
+    <canvas id="residual" aria-label="Maximum brightness step during lamp movement"></canvas>
+  </section>
+  <script type="module">
+    import { Portrait } from '../src/scene/Portrait'
+    import { presets } from '../src/lighting'
+    const wall = document.querySelector('#wall'),
+      map = document.querySelector('#residual')
+    const status = document.querySelector('output'),
+      results = document.querySelector('pre')
+    let signal
+    const next = () => new Promise((r) => (signal = r))
+    const initial = next()
+    const rig = presets.find((p) => p.id === 'flat')
+    const portrait = new Portrait(wall, rig, (state) => {
+      if (state === 'ready') signal()
+      if (state === 'error') status.textContent = 'Failed to load'
+    })
+    await initial
+    // Hide the camera-visible objects, keeping the projected shadows intact.
+    portrait.objects[0].mesh.visible = false
+    portrait.objects[2].mesh.visible = false
+    const probe = document.createElement('canvas')
+    const w = (map.width = probe.width = wall.clientWidth),
+      h = (map.height = probe.height = wall.clientHeight)
+    const ctx = probe.getContext('2d', { willReadFrequently: true })
+    const debug = map.getContext('2d')
+    const peaks = new Float32Array(w * h)
+    async function test(name, change) {
+      let previous,
+        older,
+        maximum = 0,
+        impulse = 0,
+        flashes = 0,
+        steps = 0
+      for (let f = 0; f <= 64; f++) {
+        if (f % 8 === 0) status.textContent = name + ' · frame ' + f
+        const ready = next()
+        portrait.update({ ...rig, lights: [{ ...rig.lights[0], power: 64, ...change(f) }] })
+        await ready
+        ctx.drawImage(wall, 0, 0, w, h)
+        const a = ctx.getImageData(0, 0, w, h).data
+        const pixels = new Float32Array(w * h)
+        for (let i = 0; i < pixels.length; i++) {
+          const k = i * 4
+          const v = (pixels[i] = 0.2126 * a[k] + 0.7152 * a[k + 1] + 0.0722 * a[k + 2])
+          if (previous) {
+            const d = Math.abs(v - previous[i])
+            maximum = Math.max(maximum, d)
+            peaks[i] = Math.max(peaks[i], d)
+            if (d > 3) steps++
+          }
+          if (older) {
+            const j = Math.max(
+              0,
+              previous[i] - Math.max(older[i], v),
+              Math.min(older[i], v) - previous[i],
+            )
+            if (j > 3) flashes++
+            impulse = Math.max(impulse, j)
+          }
+        }
+        older = previous
+        previous = pixels
+      }
+      results.textContent +=
+        name +
+        ' · largest step ' +
+        maximum.toFixed(2) +
+        ' · steps > 3: ' +
+        steps +
+        ' / ' +
+        w * h * 64 +
+        ' · reversals > 3: ' +
+        flashes +
+        ' · peak reversal ' +
+        impulse.toFixed(2) +
+        '\n'
+      const image = debug.createImageData(w, h)
+      for (let i = 0; i < peaks.length; i++)
+        image.data.set([peaks[i] * 32, peaks[i] * 12, peaks[i] * 5, 255], i * 4)
+      debug.putImageData(image, 0, 0)
+    }
+    await test('Octabox angle', (f) => ({ azimuth: -31 + f * 0.35 }))
+    await test('Octabox height', (f) => ({ height: 1.44 + f * 0.009 }))
+    await test('Softbox size', (f) => ({ type: 'Softbox', azimuth: -14, size: 54 + f }))
+    await test('Small source', (f) => ({ type: 'Bare bulb', azimuth: -8 + f * 0.085, size: 8 }))
+    const end = next()
+    portrait.update({ ...rig, lights: [...rig.lights] })
+    await end
+    status.textContent = 'Done · 65 positions per move on the paper sweep'
+  </script>
+</html>

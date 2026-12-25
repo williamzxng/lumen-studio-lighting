@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Slow back-and-forth shadow motion · Lumen</title>
+  <style>
+    body {
+      margin: 16px;
+      background: #16171a;
+      color: #eee;
+      font: 14px/1.4 system-ui;
+    }
+    output,
+    pre {
+      display: block;
+      white-space: pre-wrap;
+    }
+    canvas {
+      width: 535px;
+      height: 582px;
+    }
+  </style>
+  <output>Loading…</output>
+  <pre></pre>
+  <canvas id="portrait"></canvas>
+  <canvas id="max" aria-label="Largest brightness reversal per pixel"></canvas>
+  <script type="module">
+    import { Portrait } from '../src/scene/Portrait'
+    import { presets } from '../src/lighting'
+    const canvas = document.querySelector('#portrait')
+    const summary = document.querySelector('pre')
+    const status = document.querySelector('output')
+    const max = document.querySelector('#max')
+    const overlay = max.getContext('2d')
+    const buffer = document.createElement('canvas')
+    let signal
+    const next = () => new Promise((r) => (signal = r))
+    const initial = next()
+    const portrait = new Portrait(canvas, presets[0], (state) => {
+      if (state === 'ready') signal()
+      if (state === 'error') status.textContent = 'Could not load'
+    })
+    await initial
+    buffer.width = max.width = canvas.clientWidth * 2
+    buffer.height = max.height = canvas.clientHeight * 2
+    const copy = buffer.getContext('2d', { willReadFrequently: true })
+    const w = buffer.width,
+      h = buffer.height
+    const snap = () => {
+      copy.drawImage(canvas, 0, 0, w, h)
+      return copy.getImageData(0, 0, w, h).data
+    }
+    const countDifferent = (a, b) => {
+      let changed = 0
+      for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) changed++
+      return changed
+    }
+    const raf = () => new Promise(requestAnimationFrame)
+    const n = 16
+    async function run(rig) {
+      const peaks = new Float32Array(w * h),
+        vis = overlay.createImageData(w, h)
+      let prior,
+        older,
+        pauses = 0,
+        repeats = 0,
+        over = 0,
+        total = 0,
+        worst = 0
+      let worstSpot = ''
+      const states = new Map()
+      for (let f = 0; f <= 4 * n; f++) {
+        const step = f <= n ? f : f <= 3 * n ? 2 * n - f : f - 4 * n
+        const source = rig.lights[0]
+        const lights = [{ ...source, azimuth: source.azimuth + step / n }, ...rig.lights.slice(1)]
+        const rendered = next()
+        portrait.update({ ...rig, zoom: 190, lights })
+        await rendered
+        const frame = snap()
+        if (step % 8 === 0) {
+          if (states.has(step)) repeats += countDifferent(frame, states.get(step))
+          else states.set(step, frame)
+        }
+        const reversal = Math.abs(step) === n
+        if (reversal || f === 4 * n) {
+          for (let j = 0; j < 12; j++) await raf()
+          pauses += countDifferent(frame, snap())
+        }
+        if (older && f !== n + 1 && f !== 3 * n + 1) {
+          // Exclude the expected change in direction at either endpoint.
+          // Compare the same output pixels on three consecutive movement frames.
+          for (let i = 0; i < peaks.length; i++) {
+            const j = i * 4
+            const first = older[j] * 0.2126 + older[j + 1] * 0.7152 + older[j + 2] * 0.0722
+            const mid = prior[j] * 0.2126 + prior[j + 1] * 0.7152 + prior[j + 2] * 0.0722
+            const last = frame[j] * 0.2126 + frame[j + 1] * 0.7152 + frame[j + 2] * 0.0722
+            const v = Math.max(0, mid - Math.max(first, last), Math.min(first, last) - mid)
+            peaks[i] = Math.max(peaks[i], v)
+            if (v > 3) over++
+            if (v > worst) {
+              worst = v
+              worstSpot = (i % w) + ',' + Math.floor(i / w) + ' frame ' + (f - 1)
+            }
+            total++
+          }
+        }
+        if (f % 8 === 0) status.textContent = rig.name + ' · frame ' + (f + 1) + ' / ' + (4 * n + 1)
+        older = prior
+        prior = frame
+      }
+      for (let i = 0; i < peaks.length; i++) {
+        vis.data[4 * i] = peaks[i] * 90
+        vis.data[4 * i + 1] = peaks[i] * 32
+        vis.data[4 * i + 2] = peaks[i] * 10
+        vis.data[4 * i + 3] = 255
+      }
+      overlay.putImageData(vis, 0, 0)
+      const good = !pauses && !repeats
+      summary.textContent +=
+        rig.name +
+        ' · ' +
+        (good ? 'PASS' : 'FAIL') +
+        ' · pause ' +
+        pauses +
+        ' · repeat ' +
+        repeats +
+        ' changed bytes · peak reversal ' +
+        worst.toFixed(2) +
+        ' · >3 ' +
+        over +
+        ' / ' +
+        total +
+        (over ? ' (' + worstSpot + ')' : '') +
+        '\n'
+    }
+    for (const id of ['three', 'hard', 'aqua']) await run(presets.find((p) => p.id === id))
+    status.textContent = 'Done · ±1° at 1/16° increments, 190% zoom, 2× screen density · 12-frame holds'
+  </script>
+</html>

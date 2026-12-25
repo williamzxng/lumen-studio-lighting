@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="UTF-8" />
+  <title>Portrait capture checks</title>
+  <style>
+    body {
+      background: #151619;
+      color: white;
+      font: 16px system-ui;
+    }
+    canvas,
+    img {
+      width: 192px;
+      height: 192px;
+    }
+    output {
+      display: block;
+    }
+  </style>
+  <output>Loading…</output>
+  <canvas></canvas>
+  <script type="module">
+    import { Portrait } from '../src/scene/Portrait.ts'
+    import { presets, neutralRig } from '../src/lighting.ts'
+    const canvas = document.querySelector('canvas')
+    const out = document.querySelector('output')
+    const rig = presets.find((p) => p.id === 'aqua')
+    let ready
+    const waitForFrame = () => new Promise((resolve) => (ready = resolve))
+    const loaded = waitForFrame()
+    const portrait = new Portrait(canvas, rig, (state) => {
+      if (state === 'ready') ready()
+      if (state === 'error') out.textContent = 'Renderer failed'
+    })
+    const snapshot = () => canvas.toDataURL('image/png')
+    function check(value, message) {
+      if (!value) {
+        out.textContent = 'Failed · ' + message
+        throw Error(message)
+      }
+    }
+    async function png(traced) {
+      const blob = await new Promise((resolve) => portrait.capturePNG(traced, resolve))
+      check(blob?.type === 'image/png', 'missing PNG')
+      const img = new Image()
+      img.alt = traced ? 'Path-traced PNG' : 'Interactive PNG'
+      img.src = URL.createObjectURL(blob)
+      await img.decode()
+      check(img.naturalWidth === canvas.width && img.naturalHeight === canvas.height, 'size changed')
+      document.body.appendChild(img)
+      URL.revokeObjectURL(img.src)
+      const copy = document.createElement('canvas')
+      copy.width = canvas.width
+      copy.height = canvas.height
+      copy.getContext('2d').drawImage(img, 0, 0)
+      return copy.toDataURL('image/png')
+    }
+    await loaded
+    const before = snapshot()
+    const neutral = portrait.capturePreview(neutralRig(rig), snapshot)
+    check(neutral !== before && snapshot() === before, 'thumbnail replaced the editor image')
+    const live = await png(false)
+    check(live === before, 'interactive PNG changed')
+    out.textContent = 'Checking interruption…'
+    portrait.prepareExport()
+    await new Promise(requestAnimationFrame)
+    portrait.cancelExport()
+    check(!portrait.exportReady && snapshot() === before, 'cancelling changed the portrait')
+    const finished = waitForFrame()
+    portrait.prepareExport((n) => (out.textContent = 'Rendering ' + n + '%'))
+    await finished
+    check(portrait.exportReady && snapshot() === before, 'export replaced editor image')
+    const traced = await png(true)
+    check(traced !== live && snapshot() === before, 'path trace was lost or left visible')
+    out.textContent = 'PASS · preview, thumbnail, cancellation and 48-sample PNG · editor unchanged'
+  </script>
+</html>

@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Studio orbit and label motion · Lumen</title>
+  <link rel="stylesheet" href="../src/style.css" />
+  <style>
+    body {
+      padding: 12px;
+      overflow: auto;
+    }
+    .studio-box {
+      width: min(510px, 95vw);
+      height: 480px;
+    }
+    output {
+      display: block;
+      white-space: pre-line;
+      margin: 4px 0 12px;
+    }
+  </style>
+  <output>Loading studio…</output>
+  <div class="studio-box">
+    <canvas></canvas>
+    <div class="markers"></div>
+    <div class="studio-hint"></div>
+  </div>
+  <p>Drag the floor to check mouse capture and release.</p>
+  <output id="mouse"></output>
+  <script type="module">
+    import { Vector3 } from 'three'
+    import { Studio } from '../src/scene/Studio.ts'
+    import { presets, studioHome, worldRig } from '../src/lighting.ts'
+    import { covers, overlaps } from '../src/scene/markerBounds.ts'
+
+    const output = document.querySelector('output')
+    const canvas = document.querySelector('canvas')
+    const pins = document.querySelector('.markers')
+    const mouse = document.querySelector('#mouse')
+    let trail = []
+    const report = (message) => {
+      trail.push(message)
+      mouse.textContent = trail.join(' → ')
+    }
+    canvas.addEventListener(
+      'pointerdown',
+      () => {
+        trail = []
+        report('down')
+      },
+      true,
+    )
+    canvas.addEventListener('gotpointercapture', () => report('captured'))
+    canvas.addEventListener('lostpointercapture', () => report('released capture'))
+    document.addEventListener('pointerup', () =>
+      requestAnimationFrame(() => report(studio.endOrbit ? 'still held' : 'released')),
+    )
+    const studio = new Studio(canvas, pins, { select() {}, move() {}, release() {} })
+    const frame = () => new Promise(requestAnimationFrame)
+    const preset = presets.find((p) => p.id === 'aqua')
+    const draw = (rig) => studio.update(rig, rig.lights[0].id)
+    draw(preset)
+    while (!studio.head || !studio.displayed) await frame()
+    await document.fonts.ready
+    await frame()
+    output.textContent = 'Checking orbit…'
+    const atFace = () => new Vector3(...studioHome.target).project(studio.camera)
+    const origin = atFace()
+    const tripod = studio.photo.matrixWorld.clone()
+    const norm = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
+    let drift = 0,
+      rawPeak = 0,
+      displayedPeak = 0,
+      frames = 0,
+      offscreen = 0,
+      crossed = 0,
+      collisions = 0
+    const times = [await frame()]
+    for (let step = 0; step < 180; step++) {
+      const from = studio.displayed,
+        targets = studio.previousLabels
+      studio.controls.rotateLeft(Math.PI / 90)
+      times.push(await frame())
+      drift = Math.max(drift, norm(atFace(), origin))
+      if (studio.displayed !== from) frames++
+      for (const [j, p] of studio.displayed.entries()) {
+        rawPeak = Math.max(rawPeak, norm(studio.previousLabels[j], targets[j]))
+        displayedPeak = Math.max(displayedPeak, norm(p, from[j]))
+        if (covers(p, studio.subject, 10)) crossed++
+        if (studio.displayed.slice(0, j).some((q) => overlaps(p, q, 24))) collisions++
+        if (
+          p.x - p.w / 2 < 0 ||
+          p.x + p.w / 2 > canvas.clientWidth ||
+          p.y < 12 ||
+          p.y > canvas.clientHeight - 12
+        )
+          offscreen++
+      }
+    }
+    const time = times.at(-1) - times[0]
+    const p95 = times
+      .slice(1)
+      .map((v, i) => v - times[i])
+      .sort((a, b) => a - b)[170]
+    for (let i = 0; i < 60 && studio.displayed.some((p, j) => p !== studio.previousLabels[j]); i++)
+      await frame()
+    const settled = studio.displayed.every((p, j) => p === studio.previousLabels[j])
+    let stable = true
+    for (let turn = -180; turn <= 180; turn += 15) {
+      for (const pose of [{ ...preset, turn }, worldRig({ ...preset, sceneTurn: turn })]) {
+        draw(pose)
+        await frame()
+        if (!tripod.equals(studio.photo.matrixWorld) || studio.head.position.length() !== 0)
+          stable = false
+      }
+    }
+    draw(preset)
+    await frame()
+    const camera = studio.camera
+    const from = camera.position.clone()
+    const wheel = (deltaX, deltaY, shiftKey = false) =>
+      canvas.dispatchEvent(
+        new WheelEvent('wheel', { deltaX, deltaY, shiftKey, bubbles: true, cancelable: true }),
+      )
+    wheel(90, 0)
+    await frame()
+    const swiped = camera.position.distanceTo(from) > 0.1
+    wheel(0, -90, true)
+    await frame()
+    const returned = camera.position.distanceTo(from) < 0.0001
+    let transitionFrames = 0
+    const switched = async (top, restore = true) => {
+      const start = performance.now()
+      studio.home(top, restore)
+      while (studio.view.moving && transitionFrames < 240) {
+        await frame()
+        transitionFrames++
+      }
+      return Math.round(performance.now() - start)
+    }
+    const up = await switched(true)
+    const above = studio.top && camera.position.y > 33
+    const down = await switched(false)
+    const switchedBack =
+      studio.camera === camera && !studio.top && camera.position.distanceTo(from) < 0.0001
+    wheel(160, 0)
+    await frame()
+    const reset = await switched(false, false)
+    const atHome = camera.position.distanceTo(from) < 0.0001
+    await switched(true)
+    const fromTop = await switched(false, false)
+    const controlsOk =
+      swiped &&
+      returned &&
+      above &&
+      switchedBack &&
+      atHome &&
+      !studio.view.moving &&
+      camera.position.distanceTo(from) < 0.0001 &&
+      studio.controls.enableRotate &&
+      studio.controls.enableZoom
+    const ok =
+      controlsOk &&
+      stable &&
+      settled &&
+      frames === 180 &&
+      drift < 1e-5 &&
+      !offscreen &&
+      displayedPeak < rawPeak
+    output.textContent =
+      (ok ? 'PASS' : 'FAIL') +
+      ' · Top ' +
+      up +
+      ' ms · 3D ' +
+      down +
+      ' ms · reset ' +
+      reset +
+      ' ms · reset from Top ' +
+      fromTop +
+      ' ms' +
+      ' · ' +
+      frames +
+      '/180 label frames · ' +
+      (180000 / time).toFixed(1) +
+      ' fps · p95 ' +
+      p95.toFixed(1) +
+      ' ms\n' +
+      'Largest step ' +
+      rawPeak.toFixed(1) +
+      ' → ' +
+      displayedPeak.toFixed(1) +
+      ' px · offscreen ' +
+      offscreen +
+      ' · settled ' +
+      settled +
+      '\n' +
+      'Orbit pivot drift ' +
+      (drift * canvas.clientHeight).toFixed(5) +
+      ' px · tripod fixed across 50 poses ' +
+      stable +
+      ' · near subject ' +
+      crossed +
+      ' · near other labels ' +
+      collisions +
+      '\nSwipe + Shift-wheel ' +
+      (swiped && returned) +
+      ' · same camera returned ' +
+      switchedBack +
+      ' · transition frames ' +
+      transitionFrames
+  </script>
+</html>
