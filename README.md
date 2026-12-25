@@ -12,10 +12,23 @@ It runs in your browser. You don’t need an account, a camera or any 3D experie
 
 Open **Three-point** and select **Learn** above the portrait. The lesson starts with one light. Choose **Next** to add the others, keeping an eye on the darker side of the face.
 
-| 1. Key | 2. Add fill | 3. Add rim |
-| :--- | :--- | :--- |
-| ![One light leaves the far eye in deep shadow](docs/images/key.jpg) | ![A second light reveals detail around the far eye](docs/images/fill.jpg) | ![A third light draws a fine bright edge around the curls](docs/images/rim.jpg) |
-| The main light gives the face its shape. Move **Angle** towards 0° and watch the nose shadow shrink. | This light softens the shadows. Raise **Power** until you can see the darker eye clearly. | A light from behind picks out the curls. Toggle **Without Rim** to see the outline disappear. |
+<table>
+  <tr>
+    <th width="33%" align="left">1. Key</th>
+    <th width="33%" align="left">2. Add fill</th>
+    <th width="33%" align="left">3. Add rim</th>
+  </tr>
+  <tr>
+    <td><img src="docs/images/key.jpg" alt="One light leaves the far eye in deep shadow"></td>
+    <td><img src="docs/images/fill.jpg" alt="A second light reveals detail around the far eye"></td>
+    <td><img src="docs/images/rim.jpg" alt="A third light draws a fine bright edge around the curls"></td>
+  </tr>
+  <tr valign="top">
+    <td>The main light gives the face its shape. Move the <strong>Angle</strong> slider towards 0° and watch the nose shadow shrink.</td>
+    <td>This light softens the shadows. Raise <strong>Power</strong> until you can see the darker eye clearly.</td>
+    <td>A light from behind picks out the curls. Toggle <strong>Without Rim</strong> to see the outline disappear.</td>
+  </tr>
+</table>
 
 Choose **Keep edits** to take your changes back to the studio. If you’ve only been looking, choose **Finish**.
 
@@ -23,10 +36,23 @@ Choose **Keep edits** to take your changes back to the studio. If you’ve only 
 
 Select the name above the portrait to browse 40 lighting setups. Switch between them with **↑** and **↓**. The camera stays put so you can see exactly what changed.
 
-| Split light | Red & aqua | Ember |
-| :--- | :--- | :--- |
-| ![Side lighting divides the face into light and shadow](docs/images/split.jpg) | ![Warm red light on the cheek meets a cool blue edge](docs/images/aqua.jpg) | ![A dark portrait against a circle of orange light](docs/images/ember.jpg) |
-| Move the light towards the camera until the far eye comes into view. | Switch on **Monochrome** to see which side is brighter. | Look at how much of the outline comes from lighting the background. |
+<table>
+  <tr>
+    <th width="33%" align="left">Split light</th>
+    <th width="33%" align="left">Red &amp; aqua</th>
+    <th width="33%" align="left">Ember</th>
+  </tr>
+  <tr>
+    <td><img src="docs/images/split.jpg" alt="Side lighting divides the face into light and shadow"></td>
+    <td><img src="docs/images/aqua.jpg" alt="Warm red light on the cheek meets a cool blue edge"></td>
+    <td><img src="docs/images/ember.jpg" alt="A dark portrait against a circle of orange light"></td>
+  </tr>
+  <tr valign="top">
+    <td>Move the light towards the camera until the far eye comes into view.</td>
+    <td>Switch on <strong>Monochrome</strong> to see which side is brighter.</td>
+    <td>Look at how much of the outline comes from lighting the background.</td>
+  </tr>
+</table>
 
 Want to build your own? Choose **Blank scene** at the end of the list, then **Add first light**. Drag the stand to move it. Select its name to change the brightness, size or colour.
 
