@@ -70,9 +70,15 @@ On a phone, swipe through the pictures below the portrait and switch between **S
 
 ## How it works
 
-The portrait and the studio share one set of light positions and colours. The studio uses a simplified model so you can look around quickly. The portrait uses a detailed museum scan and remembers each light’s contribution, so moving one lamp only requires recalculating that lamp’s effect.
+Both views share the same lighting setup. The studio uses a simplified model of David so you can move around quickly. The portrait uses a detailed 3D scan of a plaster cast.
 
-Lumen runs on your device using React, TypeScript, Three.js and WebGL 2. The lighting is a simulation. Treat the power settings as relative brightness when planning a real shoot.
+**Why do bigger lights make softer shadows?** In **Soft daylight**, select **Key** and reduce **Size**. Watch the shadow beside the nose sharpen. Lumen checks how much of the lamp each point on the face can see. With a wide lamp, the nose can block part of the light while the rest still reaches the cheek, softening the shadow’s edge.
+
+**Where does the light in the shadows come from?** Lumen also estimates how much light bounces off the floor and backdrop. Try changing **Scene → Backdrop** from dark grey to white and look under the jaw.
+
+**How does it update so quickly?** Lumen calculates each lamp’s effect separately. Move one light and it reuses the results for the others. Change just the colour or brightness and it can usually reuse the shadows too.
+
+Lumen runs in your browser using React, TypeScript, Three.js and WebGL 2. For a real shoot, treat the power settings as relative brightness. [Explore the rendering details](docs/rendering.md).
 
 ## Run locally
 
