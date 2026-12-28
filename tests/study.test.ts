@@ -1,3 +1,4 @@
+import { lightRole, lightRoles } from '../src/lightRoles.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Color } from 'three'
@@ -87,4 +88,83 @@ test('A setup beginning with a card starts its lesson on an emitter and retains 
   assert.equal(study.lights[0].id, key.id)
   const moved = changeStudy({ ...study, index: 1 }, { distance: 0.71 })
   assert.deepEqual(keepStudy(rig, moved), [{ ...card, distance: 0.71 }, key, fill])
+})
+
+test('Built-in lessons keep their authored order through power edits and start with the right prompt', () => {
+  for (const preset of presets) {
+    const rig = { ...preset, lights: preset.lights.map((l) => ({ ...l, power: 40 })) }
+    assert.deepEqual(beginStudy(rig, preset).lights, rig.lights)
+    assert.deepEqual(exercise(preset, rig.lights[0]), exercise(preset, preset.lights[0]))
+  }
+  const ember = presets.find((p) => p.id === 'ember')!
+  assert.equal(beginStudy(ember).lights[0].name, 'Backdrop')
+  assert.equal(exercise(ember, ember.lights[0]).title, 'Paint the background')
+})
+
+test('Role matching tolerates spacing, case and numbers while leaving arbitrary labels alone', () => {
+  for (const name of lightRoles) {
+    assert.equal(lightRole('  ' + name.toUpperCase().replace(' ', '   ') + '  '), name)
+    const lamp = { ...key, name, id: 'new' }
+    assert.notEqual(exercise(three, lamp).title, 'See what this light adds')
+  }
+  assert.equal(lightRole('  fiLL   Light #2 '), 'Fill')
+  assert.equal(lightRole('backlight'), 'Rim')
+  assert.equal(lightRole('BACKGROUND light'), 'Backdrop')
+  for (const name of ['Key lime', 'Sunset fill', 'constructor', '__proto__', 'Light 3']) {
+    assert.equal(lightRole(name), undefined)
+    assert.equal(exercise(three, { ...key, name }).title, 'See what this light adds')
+  }
+})
+
+test('Renaming the first light changes its lesson and sequence without reordering the rig', () => {
+  const original = {
+    ...three,
+    lights: [{ ...key, name: ' rIM ', on: false }, { ...fill, name: 'Key' }, rim],
+  }
+  const before = structuredClone(original)
+  const lesson = beginStudy(original, three)
+  assert.deepEqual(
+    lesson.lights.map((l) => l.id),
+    [fill.id, key.id, rim.id],
+  )
+  assert.equal(exercise(three, lesson.lights[1]).title, 'Outline the hair')
+  const edit = changeStudy({ ...lesson, index: 1 }, { azimuth: 123 })
+  assert.deepEqual(
+    studyLights(edit).map((l) => l.on),
+    [true, true, false],
+  )
+  assert.deepEqual(keepStudy(original, edit), [
+    { ...original.lights[0], azimuth: 123 },
+    original.lights[1],
+    rim,
+  ])
+  assert.deepEqual(original, before)
+})
+
+test('Custom rigs order duplicate roles stably and use role prompts instead of old preset slots', () => {
+  const lights = ['Backdrop', 'Rim', 'Fill 2', 'Key', 'fill', 'Edge'].map((name, i) => ({
+    ...key,
+    id: String(i),
+    name,
+  }))
+  const saved = { ...three, id: 'my-rig', lights }
+  const lesson = beginStudy(saved, saved)
+  assert.deepEqual(
+    lesson.lights.map((l) => l.id),
+    ['3', '2', '4', '1', '5', '0'],
+  )
+  assert.equal(exercise(saved, lesson.lights[0]).title, 'Shape the face')
+  assert.equal(exercise(saved, lesson.lights[1]).title, 'Control the contrast')
+  assert.equal(exercise(saved, lights[0]).control, 'power')
+  assert.equal(exercise(saved, { ...lights[0], type: 'Fresnel' }).control, 'beam')
+  assert.equal(exercise(saved, { ...lights[0], type: 'Black flag' }).title, 'Cut a beam')
+  const aqua = presets.find((p) => p.id === 'aqua')!
+  assert.equal(exercise(aqua, { ...aqua.lights[0], name: 'Rim' }).title, 'Outline the hair')
+  assert.equal(
+    exercise(
+      aqua,
+      aqua.lights.find((l) => l.name === 'Rim')!,
+    ).title,
+    'Separate the jaw',
+  )
 })

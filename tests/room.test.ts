@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { presets, shotRig, worldRig, type Rig } from '../src/lighting.ts'
+import { defaultStage, fittedModel, presets, shotRig, worldRig, type Rig } from '../src/lighting.ts'
 import { lightingUniforms, setLighting } from '../src/scene/emitters.ts'
 
 function reflected(rig: Rig) {
@@ -21,6 +21,20 @@ test('The portrait and miniature receive the same reflected light as either came
     same(reference, reflected(worldRig(rig)))
     same(reference, reflected(shotRig(rig)))
   }
+})
+
+test('Floor bounce follows a grounded import and restores the podium lighting exactly', () => {
+  const rig = { ...presets[0], subjectY: 1.345, modelPose: fittedModel }
+  const raised = reflected(shotRig(rig))
+  const floor = { ...rig, stage: { ...defaultStage, visible: false } }
+  const ground = reflected(shotRig(floor))
+  const lifted = { ...floor, modelPose: { ...fittedModel, y: 0.35 } }
+  const higher = reflected(shotRig(lifted))
+  assert.ok(ground[13] > higher[13], 'lifting the model should reduce the floor return')
+  same(ground, reflected(worldRig({ ...floor, sceneTurn: 73 })))
+  same(ground, reflected(shotRig({ ...floor, cameraAngle: -121 })))
+  same(raised, reflected(shotRig({ ...floor, stage: defaultStage })))
+  same(new Array(18).fill(0), reflected(shotRig({ ...floor, sweep: '#000000' })))
 })
 
 test('The light returned by the sweep follows power, paper reflectance and gel colour', () => {

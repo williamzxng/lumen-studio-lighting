@@ -5,7 +5,7 @@ uniform sampler2D depthAtlas;
 float readDepth(vec2 origin,vec2 samplePoint){
   vec2 uv=(origin+clamp(samplePoint,.001,.999))/vec2(3.,2.);
   float z=texture2D(depthAtlas,uv).r;
-  return .4/(8.-z*7.95); // light camera near/far are 0.05 and 8 metres
+  return 1.2/(24.-z*23.95); // light camera near/far are 0.05 and 24 metres
 }
 float visibility(int i,vec3 p,float nl){
   vec4 ndc=lightMatrix[i]*vec4(p,1.);

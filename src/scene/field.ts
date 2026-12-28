@@ -22,6 +22,10 @@ export function decodeField(data: Uint8Array<ArrayBuffer>) {
     value = (value + data[i]) & 255
     data[i] = value
   }
+  return fieldTexture(data, width, height, depth)
+}
+
+export function fieldTexture(data: Uint8Array, width: number, height: number, depth: number) {
   const field = new T.Data3DTexture(data, width, height, depth)
   field.format = T.RedFormat
   field.type = T.UnsignedByteType

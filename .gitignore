@@ -14,3 +14,7 @@ __pycache__/
 *.key
 /LUMEN_UPDATE_PROMPT.md
 /showcase/
+/.openai/hosting.json
+
+# Keep any legacy preview databases out of releases
+/.lumen/

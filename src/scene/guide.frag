@@ -2,13 +2,13 @@ varying vec3 vPosition;
 varying vec3 vNormal;
 varying float vAO;
 varying vec2 vRelief;
-uniform bool isCast;
+uniform bool isCast,useMaterials;
 // Direction encodes the surface normal, length the undisturbed pigment.
 // Depth in camera-facing world coordinates is precise around z = 0.
 void main(){
   vec3 normal=normalize(vNormal);
-  if(isCast){
-    vec3 p=inverseTurn*vPosition-vec3(0.,1.38,0.);
+  if(isCast&&!(customSubject&&useMaterials)){
+    vec3 p=modelPoint(vPosition)-vec3(0.,1.38,0.);
     CastFinish finish=castFinish(p,normal,normalize(cameraPosition-vPosition),clamp(vAO,0.,1.),vRelief);
     // Restore high-frequency relief once after denoising. The guide stores
     // a scalar so a coloured bounce never gets an artificial gel fringe.

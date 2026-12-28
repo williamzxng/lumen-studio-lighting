@@ -1,10 +1,15 @@
 import * as T from 'three'
+import { subjectFrame } from './frameCamera.ts'
+import { podiumTrim } from './pedestal.ts'
 import { sweepReturn } from './sweepReturn.ts'
 import {
   MAX_LIGHTS,
   plinthRadius,
+  baseHeight,
+  defaultStage,
   passive,
   studioAmbient,
+  spacingGain,
   dimensions,
   position,
   target,
@@ -30,6 +35,10 @@ export function orient(source: Emitter, l: Lamp) {
   source.origin.set(...position(l))
   source.normal.fromArray(target(l)).sub(source.origin).normalize()
   source.side.crossVectors(source.normal, T.Object3D.DEFAULT_UP).normalize()
+  if (!source.normal.lengthSq()) source.normal.set(0, -1, 0)
+  if (!source.side.lengthSq()) source.side.set(1, 0, 0)
+  // Local +Z points behind the light, opposite its emission normal.
+  if (l.roll) source.side.applyAxisAngle(source.normal, -T.MathUtils.degToRad(l.roll))
   source.up.crossVectors(source.side, source.normal).multiplyScalar(height)
   source.side.multiplyScalar(width)
   source.shape =
@@ -40,7 +49,7 @@ export function orient(source: Emitter, l: Lamp) {
         : 0
   source.cutoff = l.type === 'Fresnel' ? Math.cos(T.MathUtils.degToRad(l.beam / 2)) : 0
   const factor = l.type === 'Fresnel' ? (l.aim === 'Backdrop' ? 3.65 : 1.5) : 1
-  source.radiance.set(l.color).multiplyScalar(l.power * 0.014 * factor)
+  source.radiance.set(l.color).multiplyScalar(l.power * 0.014 * factor * spacingGain(l))
 }
 
 // Treat a reflector as a diffuse rectangle lit by the active emitters at its
@@ -73,6 +82,8 @@ export function lightingUniforms() {
   return {
     inverseTurn: { value: new T.Matrix3() },
     inverseSet: { value: new T.Matrix3() },
+    paperSpread: { value: 1 },
+    paperExtension: { value: new T.Vector3() },
     roomPositive: { value: new T.Matrix3() },
     roomNegative: { value: new T.Matrix3() },
     lampCount: { value: 0 },
@@ -81,6 +92,14 @@ export function lightingUniforms() {
     boardCount: { value: 0 },
     // One neutral smoke-grey marble for live, monitor and export.
     plinthRadius: { value: plinthRadius },
+    podiumScale: { value: new T.Vector2(1, 1) },
+    podiumTrim: { value: 1 },
+    hasPodium: { value: true },
+    customSubject: { value: false },
+    useMaterials: { value: false },
+    modelScale: { value: 1 },
+    modelOrigin: { value: new T.Vector3() },
+    modelCentre: { value: new T.Vector3() },
     basePaint: { value: new T.Color('#898b8e') },
     backdrop: { value: new T.Color() },
     ambientRoom: { value: new T.Color() },
@@ -95,6 +114,19 @@ export function setLighting(u: ReturnType<typeof lightingUniforms>, rig: Rig) {
   u.inverseSet.value.setFromMatrix4(
     new T.Matrix4().makeRotationY(-T.MathUtils.degToRad(rig.sceneTurn ?? 0)),
   )
+  u.customSubject.value = rig.subjectY !== undefined
+  u.useMaterials.value = !!rig.modelOriginal
+  const stage = rig.stage ?? defaultStage
+  u.paperSpread.value = Math.max(1, stage.scale)
+  u.podiumScale.value.set(stage.diameter / (2 * plinthRadius), stage.height / baseHeight)
+  u.podiumTrim.value = podiumTrim(stage)
+  u.hasPodium.value = stage.visible
+  const { rotation, position, centre, scale } = subjectFrame(rig)
+  if (rig.subjectY !== undefined)
+    u.inverseTurn.value.setFromMatrix4(new T.Matrix4().makeRotationFromQuaternion(rotation.invert()))
+  u.modelScale.value = scale
+  u.modelOrigin.value.copy(position)
+  u.modelCentre.value.copy(centre)
   u.backdrop.value.set(rig.sweep)
   u.ambientRoom.value.setRGB(...studioAmbient(rig.lights))
   u.sky.value.setRGB(0, 0, 0)
@@ -119,6 +151,8 @@ export function setLighting(u: ReturnType<typeof lightingUniforms>, rig: Rig) {
     u.backdrop.value,
     lamps,
     count,
+    !stage.visible && u.customSubject.value ? centre.y : undefined,
+    u.paperSpread.value,
   )
   u.boardCount.value = panels.length
   u.lampCount.value = count

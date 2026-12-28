@@ -27,7 +27,7 @@ import {
   target,
   types,
 } from '../src/lighting.ts'
-import { pedestalGeometry, surround } from '../src/scene/model.ts'
+import { extendPaper, pedestalGeometry, surround } from '../src/scene/model.ts'
 import { lightingUniforms, setLighting } from '../src/scene/emitters.ts'
 import { fixture } from '../src/scene/equipment.ts'
 import { labelLayout, lift, moveOnFloor, constrainGrip } from '../src/scene/movement.ts'
@@ -326,5 +326,128 @@ test('The turned pedestal is seated and reverse angles stay on the seamless swee
     ray.ray.direction.set(Math.sin(a), 0, Math.cos(a))
     const hit = ray.intersectObject(wall)[0]
     assert.ok(hit && hit.distance >= 2.549 && hit.distance < 3.32, 'wall at ' + angle)
+  }
+})
+
+test('Extended dolly stays inside the paper and preserves the far wall and the studio orbit', () => {
+  const camera = new T.PerspectiveCamera()
+  const wall = new T.Mesh(surround(), new T.MeshBasicMaterial())
+  const original = wall.geometry.getAttribute('position').array.slice()
+  const extension = new T.Vector3()
+  const ray = new T.Raycaster()
+  for (const distance of [0.25, 5, 2.12]) {
+    for (let angle = 0; angle < 360; angle += 15) {
+      camera.position.fromArray(cameraPosition(angle, { height: 1.455, distance }))
+      extendPaper(wall, camera, extension)
+      ray.ray.origin.copy(camera.position)
+      ray.ray.direction.copy(camera.position).setY(0).normalize().negate()
+      const hit = ray.intersectObject(wall)[0]
+      assert.ok(hit && hit.distance > distance + 2.54 && hit.distance < distance + 3.33)
+      for (const y of [-1, 1]) {
+        ray.ray.direction.set(0, y, 0)
+        assert(ray.intersectObject(wall)[0], 'open sweep at distance ' + distance + ', angle ' + angle)
+      }
+      ray.ray.direction.set(0, -1, -0.2).normalize()
+      assert(ray.intersectObject(wall)[0])
+    }
+  }
+  assert.deepEqual(wall.geometry.getAttribute('position').array, original)
+  const controls = new OrbitControls(camera)
+  Object.defineProperty(controls, 'domElement', { value: { clientWidth: 590, clientHeight: 610 } })
+  const view = new StudioView(camera, controls)
+  view.rotate(44, -15)
+  controls.update()
+  const start = camera.position.clone()
+  view.frameTripod(10, 7.36)
+  controls.update()
+  assert(camera.position.distanceTo(start) < 1e-6)
+  view.go(true, false)
+  view.go(false, false, true)
+  view.frameTripod(2.12)
+  assert(camera.position.distanceTo(start) < 1e-6)
+})
+
+test('Automatic framing includes the whole rig without changing the orbit, even at 20 metres', () => {
+  const camera = new T.PerspectiveCamera()
+  const controls = new OrbitControls(camera)
+  Object.defineProperty(controls, 'domElement', { value: { clientWidth: 590, clientHeight: 610 } })
+  const view = new StudioView(camera, controls)
+  const tripod = new T.Mesh(new T.BoxGeometry(0.6, 1.8, 0.6))
+  for (const top of [false, true]) {
+    view.go(top, false)
+    if (!top) view.rotate(75, -20)
+    controls.update()
+    const bearing = camera.position.clone().sub(controls.target).normalize()
+    const start = camera.position.clone()
+    const projection = camera.projectionMatrix.clone()
+    view.frameTripod(20, 7.36)
+    assert.deepEqual(camera.position, start)
+    assert.deepEqual(camera.projectionMatrix, projection)
+    for (let i = 0; i < 8; i++) {
+      const angle = (i * Math.PI) / 4
+      tripod.position.set(Math.sin(angle) * 5, 0.9, Math.cos(angle) * 5)
+      view.fitSpacing(1, () => [tripod])
+      tripod.position.set(Math.sin(angle) * 20, 0.9, Math.cos(angle) * 20)
+      view.fitSpacing(4, () => [tripod])
+      camera.updateMatrixWorld()
+      assert(camera.position.clone().sub(controls.target).normalize().distanceTo(bearing) < 1e-6)
+      const corners = tripod.geometry.getAttribute('position')
+      for (let j = 0; j < corners.count; j++) {
+        const p = new T.Vector3().fromBufferAttribute(corners, j).add(tripod.position).project(camera)
+        assert(Math.abs(p.x) < 0.83 && Math.abs(p.y) < 0.79 && Math.abs(p.z) < 1)
+      }
+    }
+  }
+  tripod.geometry.dispose()
+  tripod.material.dispose()
+})
+
+test('Spacing fits live in both views, keeps manual zoom until the next change and restores the 3D orbit', () => {
+  const camera = new T.PerspectiveCamera()
+  const controls = new OrbitControls(camera)
+  Object.defineProperty(controls, 'domElement', { value: { clientWidth: 620, clientHeight: 590 } })
+  const view = new StudioView(camera, controls)
+  const tripod = new T.Mesh(new T.BoxGeometry(0.5, 1.8, 0.5))
+  const light = new T.Mesh(new T.BoxGeometry(1, 2.4, 1))
+  const objects = () => [tripod, light]
+  function adjust(spacing: number) {
+    tripod.position.set(0, 0.9, 5 * spacing)
+    light.position.set(-1.7 * spacing, 1.2, 0)
+    view.frameTripod(5 * spacing, 1.7 * spacing)
+    view.fitSpacing(spacing, objects)
+    assert(!view.moving)
+    camera.updateMatrixWorld()
+    for (const item of objects()) {
+      const corners = item.geometry.getAttribute('position')
+      for (let i = 0; i < corners.count; i++) {
+        const point = new T.Vector3().fromBufferAttribute(corners, i).add(item.position).project(camera)
+        assert(Math.abs(point.x) < 0.83 && Math.abs(point.y) < 0.79 && Math.abs(point.z) < 1)
+      }
+    }
+    return camera.position.distanceTo(controls.target)
+  }
+  const bearing = () => camera.position.clone().sub(controls.target).normalize()
+  view.rotate(60, -24)
+  controls.update()
+  const start = bearing()
+  const wide = adjust(4)
+  const tight = adjust(0.75)
+  assert(wide > tight)
+  assert(bearing().distanceTo(start) < 1e-6)
+  camera.position.lerp(controls.target, 0.15)
+  controls.update()
+  const manual = camera.position.clone()
+  view.fitSpacing(0.75, () => assert.fail('Unrelated edits must skip bounds measurements'))
+  assert.deepEqual(camera.position, manual)
+  view.go(true, false)
+  const above = adjust(1.5)
+  assert(adjust(4) > above)
+  view.go(false, true, true)
+  view.advance(Infinity)
+  assert(bearing().distanceTo(start) < 1e-6)
+  assert(Math.abs(camera.position.distanceTo(controls.target) - wide) < 1e-6)
+  for (const item of objects()) {
+    item.geometry.dispose()
+    item.material.dispose()
   }
 })

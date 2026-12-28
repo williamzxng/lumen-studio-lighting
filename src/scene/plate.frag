@@ -22,11 +22,12 @@ float band(vec3 start,vec3 d,vec3 x,vec3 y,float endT,vec2 footprint,vec3 centre
   return w.x*w.y*smoothstep(-span,span,min(t,endT-t));
 }
 float paperShadow(vec3 start,vec3 d,Emitter light,float endT,float slope){
-  float footprint=slope*max(0.,dot(vec3(-.07,1.38,.02)-start,d));
+  vec3 point=(start-modelOrigin)/modelScale;
+  float footprint=slope*max(0.,dot(vec3(-.07,1.38,.02)-point,d));
   float broad=smoothstep(.030,.080,footprint);
   float fine=1.;
   if(broad<1.){
-    fine=softCone(start,d,endT,slope)*baseShadow(start,d,endT,slope);
+    fine=softCone(point,d,endT/modelScale,slope)*baseShadow(start,d,endT,slope);
     if(broad==0.)return fine;
   }
   vec3 x=normalize(vec3(d.z,0.,-d.x));
@@ -34,9 +35,15 @@ float paperShadow(vec3 start,vec3 d,Emitter light,float endT,float slope){
   vec3 a=inverseTurn*light.side,b=inverseTurn*light.up;
   vec2 width=vec2(length(vec2(dot(a,x),dot(b,x))),length(vec2(dot(a,y),dot(b,y))));
   width=max(width*.59/endT,vec2(.55*slope));
-  float shade=band(start,d,x,y,endT,width,vec3(0.,.04,0.),vec2(plinthRadius,.04));
-  shade+=band(start,d,x,y,endT,width,vec3(0.,.525,0.),vec2(.162,.445));
-  shade+=band(start,d,x,y,endT,width,vec3(0.,1.005,0.),vec2(plinthRadius,.035));
+  float shade=0.;
+  if(hasPodium){
+    float foot=.08*podiumTrim, cap=1.04-.07*podiumTrim;
+    shade+=band(start,d,x,y,endT,width,vec3(0.,foot*.5*podiumScale.y,0.),vec2(plinthRadius,foot*.5)*podiumScale);
+    shade+=band(start,d,x,y,endT,width,vec3(0.,(foot+cap)*.5*podiumScale.y,0.),vec2(.162,(cap-foot)*.5)*podiumScale);
+    shade+=band(start,d,x,y,endT,width,vec3(0.,(cap+1.04)*.5*podiumScale.y,0.),vec2(plinthRadius,(1.04-cap)*.5)*podiumScale);
+  }
+  start=point;
+  endT/=modelScale;
   shade+=band(start,d,x,y,endT,width,vec3(-.02,1.095,.005),vec2(.115,.055));
   shade+=band(start,d,x,y,endT,width,vec3(.015,1.20,.015),vec2(.162,.05));
   shade+=band(start,d,x,y,endT,width,vec3(-.02,1.30,.02),vec2(.134,.05));
@@ -67,7 +74,7 @@ void main(){
     vec3 start=p+n*.001;
     float vis=sweep
       ? paperShadow(inverseTurn*start,inverseTurn*L,light,dd*rd,slope)
-      : softCone(inverseTurn*start,inverseTurn*L,dd*rd,slope)*rimVisibility(start,delta,light);
+      : softCone(modelPoint(start),inverseTurn*L,dd*rd/modelScale,slope)*rimVisibility(start,delta,light);
     if(boardCount>0)vis*=transmission(p,delta,light);
     vec3 h=normalize(v+L);
     float nh=max(.0,dot(n,h)),nv=max(.01,dot(n,v));

@@ -1,4 +1,4 @@
-import { clamp, mountDepth, position, target, type Lamp } from '../lighting.ts'
+import { clamp, dimensions, mountDepth, position, target, type Lamp } from '../lighting.ts'
 
 // The minimum is a property of the rig, independent of the requested
 // height. Keep the editor, drag controls and both views on the same stop.
@@ -11,7 +11,22 @@ export function minimumHeight(l: Lamp) {
   // The short LED panel and the capped Fresnel already fit under 58 cm.
   const radiusCm =
     spot || l.type === 'LED panel' ? 0 : (l.size * (bulb ? 50 : l.type === 'Tube' ? 55 : 53)) / 100
-  let low = Math.max(58, Math.ceil(radiusCm + 1))
+  // A rolled rectangular modifier can lower a corner below its former base.
+  // Keep the existing safety margin for piping and the unrotated mount.
+  let extent = radiusCm
+  if (l.roll && ['Softbox', 'Stripbox', 'LED panel', 'Reflector', 'Black flag'].includes(l.type)) {
+    const [w, h] = dimensions(l)
+    const angle = (l.roll * Math.PI) / 180
+    const margin = l.type === 'LED panel' ? 56 : 53
+    extent = Math.max(extent, margin * (w * Math.abs(Math.sin(angle)) + h * Math.abs(Math.cos(angle))))
+  }
+  // The octabox diameter is measured across flats. Between flats the
+  // lowest vertex follows the circumradius of the rolled octagon.
+  if (l.type === 'Octabox' && l.roll) {
+    const offset = (((Math.abs(l.roll) % 45) - 22.5) * Math.PI) / 180
+    extent = Math.max(extent, (l.size * 0.53 * Math.cos(offset)) / Math.cos(Math.PI / 8))
+  }
+  let low = Math.max(58, Math.ceil(extent + 1))
   if (!soft && !spot && !bulb) return low / 100
 
   // Matching the axle offsets in equipment.ts, reserve the collapsed

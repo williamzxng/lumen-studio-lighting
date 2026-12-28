@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { studioAmbient, modifier, presets } from '../src/lighting.ts'
-import { lightKeys, transportSize } from '../src/scene/relighting.ts'
+import { lightKeys, transportSize, podiumShadowSize } from '../src/scene/relighting.ts'
 import { renderSize, portraitScale } from '../src/scene/resolution.ts'
 
 test('The studio preserves HD detail without allocating an unlimited render target', () => {
@@ -39,6 +39,38 @@ test('A full rig keeps a bounded shadow budget without changing the camera image
     assert.ok(x <= maximum[0] && y <= maximum[1])
     assert.ok(x * y * count < 603000)
     assert.ok(Math.abs(x / y - w / h) < 0.005)
+  }
+})
+
+test('Floor contacts get extra rows only within the allocated tile and ray budget', () => {
+  const [width, height] = transportSize(1155, 1200, 3)
+  const [floorWidth, floorHeight] = transportSize(1155, 1200, 3, true)
+  assert.ok(floorHeight > height && floorWidth < width)
+  for (const [w, h] of [
+    [1, 4096],
+    [375, 460],
+    [1155, 1200],
+    [2048, 960],
+    [960, 4096],
+  ]) {
+    const [maxWidth, maxHeight] = transportSize(w, h)
+    for (let fixtures = 1; fixtures <= 6; fixtures++) {
+      const [x, y] = transportSize(w, h, fixtures)
+      const [fx, fy] = transportSize(w, h, fixtures, true)
+      assert.ok(fx > 0 && fx <= maxWidth && fy >= y && fy <= maxHeight)
+      assert.ok(fx * fy <= x * y)
+    }
+  }
+})
+
+test('Podium shadows fit their atlas and cap the total ray count as fixtures are added', () => {
+  const maxSide = podiumShadowSize(1)
+  assert.equal(maxSide, 256)
+  assert.equal(podiumShadowSize(0), maxSide)
+  for (let fixtures = 1; fixtures <= 6; fixtures++) {
+    const side = podiumShadowSize(fixtures)
+    assert.ok(Number.isInteger(side) && side >= 128 && side <= maxSide)
+    assert.ok(side * side * 2 * fixtures <= 205000)
   }
 })
 

@@ -1,3 +1,22 @@
+import {
+  baseHeight,
+  defaultStage,
+  stageOffset,
+  resolveFocus,
+  type StageSettings,
+  type FocusPoint,
+} from './scene/subject.ts'
+export {
+  baseHeight,
+  defaultStage,
+  stageOffset,
+  plinthRadius,
+  podiumTop,
+  podiumRadius,
+  scaledHeight,
+  type StageSettings,
+  type FocusPoint,
+} from './scene/subject.ts'
 export const types = [
   'Softbox',
   'Octabox',
@@ -24,10 +43,45 @@ export type Lamp = {
   on: boolean
   beam: number
   temperature?: number
+  locked?: boolean
+  roll?: number
+  pick?: FocusPoint
   // World-space copy only. Editor angles stay relative to the set.
   aimTurn?: number
+  aimPoint?: readonly [number, number, number]
+  stage?: StageSettings
+  subjectY?: number
 }
+export const cameraLimits = {
+  distance: { min: 0.25, max: 5 },
+  focalLength: { min: 5, max: 200 },
+  zoom: { min: 25, max: 300 },
+} as const
+export const cameraDefaults = {
+  height: 1.455,
+  distance: 2.12,
+  tilt: 0,
+  roll: 0,
+  focalLength: 62,
+  aperture: 4,
+  shutter: 125,
+  iso: 100,
+}
+export type CameraSettings = typeof cameraDefaults
+export const modelScaleLimits = { min: 0.25, max: 10 } as const
+export const sceneScaleLimits = { min: 0.75, max: 4 } as const
+// Session-only offsets in set metres, local angles in degrees and a uniform scale.
+// Seat is the vertical correction per unit of scale after seating a tilted mesh.
+export const fittedModel = { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, scale: 1, seat: 0 }
+export type ModelPose = typeof fittedModel
 export type Rig = {
+  aimPoint?: readonly [number, number, number]
+  stage?: StageSettings
+  camera?: CameraSettings
+  // Only assigned on display copies, never serialized.
+  subjectY?: number
+  modelPose?: ModelPose
+  modelOriginal?: boolean
   lights: Lamp[]
   sweep: string
   exposure: number
@@ -48,10 +102,25 @@ export type Preset = Rig & {
 }
 
 export const MAX_LIGHTS = 6
-export const baseHeight = 1.04
-// The cap surrounds the seated cast with clearance for the bevel.
-export const plinthRadius = 0.205
-export const portraitCamera = [0, 1.455, 2.12] as const
+export const portraitCamera = [0, cameraDefaults.height, cameraDefaults.distance] as const
+
+// The original 21.9° vertical gate corresponds to a 62 mm lens on a 24 mm tall sensor.
+export function lensFov(mm: number, gate = 21.9) {
+  if (mm === cameraDefaults.focalLength) return gate
+  return (
+    (360 / Math.PI) * Math.atan((Math.tan((gate * Math.PI) / 360) * cameraDefaults.focalLength) / mm)
+  )
+}
+export function exposureEV({ camera: c = cameraDefaults, exposure }: Rig) {
+  return (
+    exposure +
+    Math.log2(
+      (c.iso / cameraDefaults.iso) *
+        (cameraDefaults.shutter / c.shutter) *
+        (cameraDefaults.aperture / c.aperture) ** 2,
+    )
+  )
+}
 // The baked distance volume was generated relative to the neck's footprint.
 export const seat = { x: 0.0798, z: -0.0126 }
 export const defaultFrame = { turn: 21, zoom: 100 }
@@ -64,19 +133,27 @@ export function portraitZoom(percent: number) {
 // The scan's head sits off the centre of its neck. Turn around the foot
 // of the cast and pan the lens to follow the head, raising it on close-ups.
 // Use the same target in the portrait frame and in studio world space.
-export function portraitAim({ turn, zoom }: Pick<Rig, 'turn' | 'zoom'>) {
+export function portraitAim({
+  aimPoint,
+  turn,
+  zoom,
+  subjectY,
+  stage = defaultStage,
+}: Pick<Rig, 'turn' | 'zoom' | 'subjectY' | 'stage' | 'aimPoint'>) {
+  if (aimPoint) return aimPoint
+  if (subjectY !== undefined) return [0, subjectY + stageOffset(stage), 0] as const
   const a = (turn * Math.PI) / 180
   const t = clamp((zoom - 100) / 90, 0, 1)
   return [
     -seat.x * Math.cos(a) - seat.z * Math.sin(a),
-    1.381 + 0.069 * t * t * (3 - 2 * t),
+    1.381 + 0.069 * t * t * (3 - 2 * t) + stageOffset(stage),
     seat.x * Math.sin(a) - seat.z * Math.cos(a),
   ] as const
 }
 
 export function applyLighting(
   p: Preset,
-  frame: Pick<Rig, 'turn' | 'zoom' | 'sceneTurn' | 'cameraAngle'>,
+  frame: Pick<Rig, 'turn' | 'zoom' | 'sceneTurn' | 'cameraAngle' | 'camera' | 'stage'>,
 ): Rig {
   return {
     lights: p.lights,
@@ -86,6 +163,8 @@ export function applyLighting(
     zoom: frame.zoom,
     sceneTurn: frame.sceneTurn ?? 0,
     cameraAngle: frame.cameraAngle ?? 0,
+    ...(frame.camera && { camera: frame.camera }),
+    ...(frame.stage && { stage: frame.stage }),
   }
 }
 export const face = [0, 1.46, 0.085] as const
@@ -111,26 +190,79 @@ export function position(l: Lamp) {
   const a = (l.azimuth * Math.PI) / 180
   return [Math.sin(a) * l.distance, l.height, Math.cos(a) * l.distance] as const
 }
-export function target(l: Lamp) {
+export function target(l: Pick<Lamp, 'aim' | 'aimTurn' | 'subjectY' | 'stage' | 'aimPoint'>) {
+  const stage = l.aim === 'Backdrop' ? defaultStage : (l.stage ?? defaultStage)
+  if (l.aimPoint && l.aim !== 'Backdrop') {
+    if (l.aim === 'Face') return l.aimPoint
+    // Keep a lower fill below the shared target, even while tracking a specific feature.
+    const [x, y, z] = l.aimPoint
+    const drop = l.subjectY === undefined ? face[1] - 1.19 : (l.subjectY - baseHeight) / 2
+    return [x, y - drop, z] as const
+  }
+  if (l.subjectY !== undefined && l.aim !== 'Backdrop')
+    return [
+      0,
+      (l.aim === 'Chest' ? (baseHeight + l.subjectY) / 2 : l.subjectY) + stageOffset(stage),
+      0,
+    ] as const
   const [x, y, z] =
     l.aim === 'Backdrop' ? [0.15, 1.46, -2.55] : l.aim === 'Chest' ? [0, 1.19, 0.075] : face
+  const spread = l.aim === 'Backdrop' ? Math.max(1, l.stage?.scale ?? 1) : 1
   const angle = ((l.aimTurn ?? 0) * Math.PI) / 180
   return [
-    x * Math.cos(angle) + z * Math.sin(angle),
-    y,
-    z * Math.cos(angle) - x * Math.sin(angle),
+    (x * Math.cos(angle) + z * Math.sin(angle)) * spread,
+    y + stageOffset(stage),
+    (z * Math.cos(angle) - x * Math.sin(angle)) * spread,
   ] as const
 }
 
 // One turntable transform for the bust, emitters and modifiers. Never
 // accumulate angle deltas into the preset as the slider moves back and forth.
-export function worldLights(lights: Lamp[], sceneTurn = 0) {
+export function worldLights(lights: Lamp[], sceneTurn = 0, subjectY?: number, stage?: StageSettings) {
+  if (subjectY !== undefined || stage) {
+    const spacing = stage?.scale ?? 1
+    lights = lights.map((l) => ({ ...l, subjectY, stage, distance: l.distance * spacing }))
+  }
   return sceneTurn
     ? lights.map((l) => ({ ...l, azimuth: wrap(l.azimuth + sceneTurn), aimTurn: sceneTurn }))
     : lights
 }
-export function worldRig(rig: Rig, lights = worldLights(rig.lights, rig.sceneTurn)): Rig {
-  return { ...rig, lights, turn: wrap(rig.turn + (rig.sceneTurn ?? 0)) }
+export function worldRig(
+  rig: Rig,
+  lights = worldLights(rig.lights, rig.sceneTurn, rig.subjectY, rig.stage),
+): Rig {
+  const placed: Rig = { ...rig, lights, turn: wrap(rig.turn + (rig.sceneTurn ?? 0)) }
+  if (rig.stage?.focus || lights.some((l) => l.pick)) {
+    const aimPoint = rig.stage?.focus && resolveFocus(placed, rig.stage.focus)
+    placed.aimPoint = aimPoint
+    placed.lights = lights.map((l) => {
+      if (l.pick) return { ...l, aim: 'Face', aimPoint: resolveFocus(placed, l.pick) }
+      return aimPoint ? { ...l, aimPoint } : l
+    })
+  }
+  // The editable distances stay in the saved setup. Only the horizontal
+  // radius changes on the placed copy. One world unit always equals a metre.
+  const spacing = rig.stage?.scale ?? 1
+  if (spacing !== 1) {
+    const camera = rig.camera ?? cameraDefaults
+    placed.camera = { ...camera, distance: camera.distance * spacing }
+  }
+  return placed
+}
+
+// A fixed-size emitter falls off with squared distance. Compensate at
+// its aim point, keeping the physical light size and the power dial intact.
+// Near-coincident picked points must not cause unbounded exposure changes.
+export function spacingGain(l: Lamp) {
+  const spacing = l.stage?.scale ?? 1
+  if (spacing === 1 || passive(l.type)) return 1
+  const [x, y, z] = position(l)
+  const [tx, ty, tz] = target(l)
+  const wall = l.aim === 'Backdrop' ? Math.max(1, spacing) : 1
+  const rise = (y - ty) ** 2
+  const before = (x / spacing - tx / wall) ** 2 + rise + (z / spacing - tz / wall) ** 2
+  const after = (x - tx) ** 2 + rise + (z - tz) ** 2
+  return clamp(after / Math.max(0.002, before), 0.05, 32)
 }
 // The portrait shaders work in camera coordinates. Moving the tripod
 // around the turntable is equivalent to the opposite turn of the set.
@@ -141,9 +273,9 @@ export function shotAngle(rig: Rig) {
 export function shotRig(rig: Rig, placed?: Lamp[]): Rig {
   return worldRig({ ...rig, sceneTurn: shotAngle(rig) }, placed)
 }
-export function cameraPosition(angle = 0) {
+export function cameraPosition(angle = 0, camera = cameraDefaults) {
   const a = (angle * Math.PI) / 180
-  return [Math.sin(a) * portraitCamera[2], portraitCamera[1], Math.cos(a) * portraitCamera[2]] as const
+  return [Math.sin(a) * camera.distance, camera.height, Math.cos(a) * camera.distance] as const
 }
 export function localEdit(patch: Partial<Lamp>, sceneTurn = 0) {
   return sceneTurn && patch.azimuth !== undefined
@@ -635,10 +767,10 @@ export const sceneChoices = [
   ...presets,
   look('blank', 'Blank scene', 'Essentials', [], 'Add a light to start building your own setup.'),
 ]
-// Saved looks live in a separate library. Enter the strip from either end.
-export function adjacentPreset(selected: string, step: 1 | -1) {
-  const current = sceneChoices.findIndex((look) => look.id === selected)
-  const length = sceneChoices.length
+// A setup opened from a link may not have a card in the current strip.
+export function adjacentPreset(selected: string, step: 1 | -1, choices = sceneChoices) {
+  const current = choices.findIndex((look) => look.id === selected)
+  const length = choices.length
   if (current < 0) return step === 1 ? 0 : length - 1
   return clamp(current + step, 0, length - 1)
 }
@@ -724,12 +856,18 @@ function footprint(l: Lamp) {
 
 // Choose an initial position once, when inserting a fixture. Never rearrange
 // hand-placed lights or presets, or snap an actively dragged light.
-export function placeLamp(request: Lamp, lights: Lamp[], sceneTurn = 0, cameraAngle = 0): Lamp {
+export function placeLamp(
+  request: Lamp,
+  lights: Lamp[],
+  sceneTurn = 0,
+  cameraAngle = 0,
+  settings = cameraDefaults,
+): Lamp {
   const occupied = worldLights(lights, sceneTurn).map(footprint)
   const [world] = worldLights([request], sceneTurn)
   const subject = studioPoint(...face)
   const [width, height] = dimensions(request)
-  const tripod = cameraPosition(cameraAngle)
+  const tripod = cameraPosition(cameraAngle, settings)
   const camera = studioPoint(...tripod)
   const flag = request.type === 'Black flag',
     card = request.type === 'Reflector'
@@ -810,7 +948,8 @@ export function studioAmbient(lights: Lamp[]) {
   for (const l of lights) {
     if (!l.on || passive(l.type)) continue
     const amount =
-      ((0.00039 * l.power) / (1 + l.distance * l.distance)) * (l.type === 'Fresnel' ? 0.42 : 1)
+      ((0.00039 * l.power) / (1 + (l.distance / (l.stage?.scale ?? 1)) ** 2)) *
+      (l.type === 'Fresnel' ? 0.42 : 1)
     for (let i = 0; i < 3; i++) {
       const value = parseInt(l.color.slice(1 + 2 * i, 3 + 2 * i), 16) / 255
       room[i] += amount * (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)

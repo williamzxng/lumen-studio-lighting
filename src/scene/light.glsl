@@ -15,7 +15,14 @@ uniform int boardCount;
 uniform float sampleIndex;
 uniform mat3 inverseTurn;
 uniform mat3 inverseSet;
+uniform float paperSpread;
 uniform float plinthRadius;
+uniform vec2 podiumScale;
+uniform float podiumTrim;
+uniform bool hasPodium;
+uniform float modelScale;
+uniform vec3 modelOrigin,modelCentre;
+
 uniform vec3 basePaint;
 #ifndef PI
 const float PI=3.14159265;
@@ -149,12 +156,23 @@ void honedMarble(vec3 local,inout vec3 rho,out float a2){
 
 // Only the cast's footprint rotates with David. The recesses and the
 // resulting contact shadows on the column stay attached to the stone.
+uniform bool customSubject;
+vec3 modelPoint(vec3 p){return inverseTurn*(p-modelOrigin)/modelScale;}
+// Invert the three sections in PedestalGeometry.setTrim so the carved stone,
+// contact shadows and lighting all use the same original profile.
+float pedestalProfile(float y){
+  if(podiumTrim==1.)return y;
+  float foot=.102*podiumTrim, crown=1.04-.108*podiumTrim;
+  if(y<=foot)return y/podiumTrim;
+  if(y>=crown)return 1.04-(1.04-y)/podiumTrim;
+  return .102+.830*(y-foot)/(crown-foot);
+}
 float pedestalOcclusion(vec3 p){
-  float h=p.y;
-  vec2 s=(inverseTurn*p).xz;
+  float h=pedestalProfile(p.y/podiumScale.y);
+  vec2 s=modelPoint(p).xz;
   float outline=min(length(s)-.096,
     min(length(s+vec2(.063,.064))-.032,length(s+vec2(.075,-.06))-.023));
-  float joint=(1.-smoothstep(-.012,.042,outline))*exp(-46.*max(0.,1.04-h));
+  float joint=customSubject?0.:(1.-smoothstep(-.012,.042,outline))*exp(-46.*max(0.,1.04-h));
   float reveal=smoothstep(.962,.977,h)*(1.-smoothstep(.984,.992,h));
   float neck=smoothstep(.881,.933,h)*(1.-smoothstep(.938,.967,h));
   float foot=1.-smoothstep(.01,.075,h);
@@ -164,19 +182,21 @@ float pedestalOcclusion(vec3 p){
 // Project the area of the source onto the lip of the stone. Only the part
 // of the diffuser outside that disk can illuminate the mouldings below it.
 float rimVisibility(vec3 p,vec3 ray,Emitter lamp){
-  if(p.y>=.986||ray.y<=.986-p.y)return 1.;
-  float t=(.986-p.y)/ray.y;
+  float lip=(1.04-.054*podiumTrim)*podiumScale.y;
+  if(!hasPodium || p.y>=lip||ray.y<=lip-p.y)return 1.;
+  float t=(lip-p.y)/ray.y;
   vec2 hit=p.xz+t*ray.xz;
   float r=length(hit);
   vec3 slope=vec3(hit.x,-dot(hit,ray.xz)/ray.y,hit.y)/max(.001,r);
   float penumbra=.55*t*length(vec2(dot(slope,lamp.side),dot(slope,lamp.up)));
   float w=max(.0015,penumbra);
-  return smoothstep(-w,w,r-(plinthRadius-.003));
+  return smoothstep(-w,w,r-(plinthRadius-.003)*podiumScale.x);
 }
 
 // Cast plaster. Break up the specular lobe on worn ridges with a
 // stationary grain field in sculpture space, independent of the camera.
 void plasterSurface(vec3 pos,float form,inout vec3 n,inout vec3 rho,out float alpha2,out float f0){
+  if(customSubject){alpha2=.13;f0=.025;return;}
   vec3 grain=pos*405.;
   vec3 micro=vec3(mineral(grain),mineral(grain.yzx),mineral(grain.zxy))-.5;
   vec3 pores=vec3(mineral(pos*1180.),mineral(pos.yzx*1180.),mineral(pos.zxy*1180.))-.5;
@@ -195,8 +215,10 @@ void plasterSurface(vec3 pos,float form,inout vec3 n,inout vec3 rho,out float al
 // Soft spill on the sweep from the finite pool of light above the subject.
 // Only the ambient term falls away. Deliberate background beams stay intact.
 vec3 roomSpill(vec3 p,vec3 skyLight,vec3 room){
-  vec2 offset=p.xy-vec2(.14,1.39);
-  float pool=exp(-1.95*dot(offset,offset))*(1.-smoothstep(-2.55,-.5,p.z));
+  // Keep the broad room return proportional to the wall setback. A lens
+  // change alone never changes the physical illumination of the paper.
+  vec2 offset=(p.xy-vec2(.14,1.39))/paperSpread;
+  float pool=exp(-1.95*dot(offset,offset))*(1.-smoothstep(-2.55,-.5,p.z/paperSpread));
   return skyLight*(.32+1.36*pool)+room*(.34+.86*pool);
 }
 

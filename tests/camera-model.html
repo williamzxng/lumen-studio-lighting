@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <link rel="icon" href="../lumen.svg" />
+  <title>Camera and imported material checks · Lumen</title>
+  <style>
+    body {
+      background: #17191d;
+      color: white;
+      font: 14px system-ui;
+    }
+    output {
+      display: block;
+      margin-bottom: 1rem;
+    }
+    #portrait {
+      width: 256px;
+      height: 280px;
+    }
+    #studio {
+      width: 480px;
+      height: 420px;
+    }
+    #markers {
+      display: none;
+    }
+  </style>
+  <output>Loading…</output>
+  <canvas id="portrait"></canvas>
+  <canvas id="studio"></canvas>
+  <div id="markers"></div>
+  <script type="module">
+    import { Portrait } from '../src/scene/Portrait.ts'
+    import { Studio } from '../src/scene/Studio.ts'
+    import {
+      fittedModel,
+      defaultStage,
+      cameraDefaults,
+      presets,
+      worldRig,
+      shotRig,
+      scaledHeight,
+    } from '../src/lighting.ts'
+    import { readModel } from '../src/scene/clay.ts'
+    import { pendingLighting, surfaceBake } from '../src/scene/prepareLighting.ts'
+    import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js'
+    import {
+      Scene,
+      Group,
+      Mesh,
+      PointLight,
+      MeshStandardMaterial,
+      CanvasTexture,
+      CylinderGeometry,
+      TorusGeometry,
+      Quaternion,
+    } from 'three'
+
+    // Read just the first light's podium tile. Half-float values are
+    // nonnegative here, so bit patterns preserve their order.
+    function seatMap(portrait) {
+      const { seat, seatSize } = portrait.relight
+      const size = seatSize.value
+      const pixels = new Uint16Array(size * size * 4)
+      portrait.renderer.readRenderTargetPixels(seat, 0, 0, size, size, pixels)
+      return pixels
+    }
+    const output = document.querySelector('output')
+    const canvas = document.querySelector('#portrait')
+    const frame = () => new Promise(requestAnimationFrame)
+    function check(ok, msg) {
+      if (!ok) throw Error(msg)
+    }
+    // Average scanlines along the shaded cove to the right of the model,
+    // stopping before the bright rim light hits the floor.
+    function coveRipple(pixels) {
+      const w = canvas.width,
+        h = canvas.height
+      const start = Math.floor(w * 0.84),
+        end = Math.floor(w * 0.95)
+      let last,
+        peak = 0
+      for (let y = Math.floor(h * 0.54); y < h * 0.61; y++) {
+        let row = 0
+        for (let x = start; x < end; x++) row += pixels[4 * (y * w + x) + 1]
+        row /= end - start
+        if (last !== undefined) peak = Math.max(peak, Math.abs(row - last))
+        last = row
+      }
+      return peak
+    }
+    async function sample() {
+      const scene = new Scene(),
+        group = new Group()
+      group.scale.setScalar(0.00001)
+      group.position.set(1, 7, -3)
+      const paint = document.createElement('canvas')
+      paint.width = paint.height = 32
+      const ctx = paint.getContext('2d')
+      ctx.fillStyle = '#fa2020'
+      ctx.fillRect(0, 0, 32, 16)
+      ctx.fillStyle = '#20ed40'
+      ctx.fillRect(0, 16, 32, 16)
+      const material = new MeshStandardMaterial({ map: new CanvasTexture(paint), metalness: 0.25 })
+      const metal = new MeshStandardMaterial({ color: 0x234bfa, metalness: 0.83, roughness: 0.35 })
+      const body = new Mesh(new CylinderGeometry(1, 0.95, 2, 64), material)
+      const handle = new Mesh(new TorusGeometry(0.54, 0.125, 24, 64).toNonIndexed(), metal)
+      handle.geometry.deleteAttribute('normal')
+      handle.position.set(1, 0, 0)
+      group.add(body, handle)
+      scene.add(group, new PointLight())
+      return new GLTFExporter().parseAsync(scene, { binary: true })
+    }
+    async function run() {
+      const original = presets[0]
+      const rig = {
+        ...original,
+        camera: { ...cameraDefaults, height: 1.77, distance: 2.28, focalLength: 50, tilt: 1, roll: 12 },
+        sceneTurn: 40,
+        cameraAngle: 18,
+      }
+      const studio = new Studio(document.querySelector('#studio'), document.querySelector('#markers'), {
+        select() {},
+        move() {},
+        release() {},
+      })
+      let state
+      const portrait = new Portrait(canvas, original, (s) => {
+        state = s
+      })
+      const data = await sample()
+      while (!studio.head || state !== 'ready') {
+        check(state !== 'error', 'initial render')
+        await frame()
+      }
+      const render = async (p) => {
+        portrait.update(shotRig(p))
+        studio.update(worldRig(p), '')
+        await frame()
+        await frame()
+      }
+      const monitor = () => {
+        const t = studio.feed.target,
+          arr = new Uint8Array(t.width * t.height * 4)
+        studio.renderer.readRenderTargetPixels(t, 0, 0, t.width, t.height, arr)
+        return arr
+      }
+      const changed = (a, b) => a.some((v, i) => v !== b[i])
+      const capture = async (traced) => {
+        const blob = await new Promise((resolve) => portrait.capturePNG(traced, resolve))
+        check(blob?.type === 'image/png', 'missing PNG')
+        const bitmap = await createImageBitmap(blob)
+        check(bitmap.width === canvas.width && bitmap.height === canvas.height, 'export dimensions')
+        const copy = document.createElement('canvas')
+        copy.width = bitmap.width
+        copy.height = bitmap.height
+        const ctx = copy.getContext('2d')
+        ctx.drawImage(bitmap, 0, 0)
+        bitmap.close()
+        return ctx.getImageData(0, 0, copy.width, copy.height).data
+      }
+      function compare(a, b) {
+        let delta = 0
+        for (let i = 0; i < a.length; i++) delta += Math.abs(a[i] - b[i])
+        return delta / a.length
+      }
+      async function checkPNG() {
+        const live = await capture(false)
+        portrait.prepareExport()
+        while (!portrait.exportReady) await frame()
+        const fine = await capture(true)
+        const delta = compare(live, fine)
+        check(delta > 0 && delta < 15, 'trace diverged ' + delta)
+        check(!changed(live, await capture(false)), 'trace changed editor')
+        return delta.toFixed(2)
+      }
+      await render(original)
+      const start = canvas.toDataURL(),
+        baseline = monitor()
+      await render(rig)
+      const a = studio.photo.body.getWorldQuaternion(new Quaternion())
+      check(a.angleTo(studio.feed.camera.quaternion) < 1e-5, 'monitor rotation')
+      check(
+        studio.photo.body.position.y === 1.77 && Math.abs(studio.photo.position.length() - 2.28) < 1e-6,
+        'tripod',
+      )
+      const before = canvas.toDataURL()
+      check(before !== start && changed(monitor(), baseline), 'pose did not change')
+      await render({ ...rig, exposure: 1 })
+      const plus = canvas.toDataURL()
+      check(plus !== before, 'exposure unchanged')
+      await render({ ...rig, camera: { ...rig.camera, iso: 200 } })
+      check(plus === canvas.toDataURL(), 'ISO not equal to +1 EV')
+      await render({ ...rig, camera: { ...rig.camera, iso: 200, shutter: 250 } })
+      check(before === canvas.toDataURL(), 'stops did not cancel')
+      output.textContent = 'Checking advanced camera PNGs…'
+      const david = await checkPNG()
+      let memory, clay, mapped
+      for (let i = 0; i < 5; i++) {
+        const { geometry, subjectY, hasMaterials } = await readModel(data)
+        check(hasMaterials && geometry.groups.length === 2, 'missing material groups')
+        portrait.setSubject(geometry)
+        studio.setSubject(geometry)
+        const custom = { ...rig, subjectY, modelPose: fittedModel }
+        const baking = pendingLighting(geometry)
+        await render(custom)
+        if (baking) {
+          check(await baking, 'lighting worker failed')
+          await frame()
+          await frame()
+        }
+        const bake = surfaceBake(geometry)
+        const surface = portrait.relight.surface
+        check(bake && surface, 'model did not enter the sculpture renderer')
+        check(surface.light !== portrait.david.relight, 'model reused David lighting')
+        check(surface.light.volume.image.data === bake.field.data, 'wrong shadow volume')
+        check(
+          bake.field.data.some((v) => v < 128) && bake.field.data.some((v) => v > 128),
+          'signed distance volume is empty',
+        )
+        const display = surface.mesh.geometry
+        check(
+          display.attributes.position.count > geometry.attributes.position.count,
+          'large triangles received no extra samples',
+        )
+        check(
+          ['_bounce', '_tensor', '_axial'].every(
+            (name) => display.attributes[name].count === display.attributes.position.count,
+          ),
+          'incomplete bounce projection',
+        )
+        check(
+          display.groups.length === geometry.groups.length &&
+            display.groups.reduce((n, g) => n + g.count, 0) === display.index.count,
+          'lost face groups',
+        )
+        const bounce = geometry.getAttribute('importBounce')
+        check(bounce?.version === 1 && bounce.array.some((n, k) => k % 4 === 3 && n > 0), 'no bounce')
+        check(
+          geometry.getAttribute('color').array.some((n, k) => k % 3 === 0 && n < 0.95),
+          'no occlusion',
+        )
+        check(
+          studio.feed.head.geometry === geometry && studio.head.geometry === geometry,
+          'monitor model',
+        )
+        check(portrait.treeReady && portrait.relight !== portrait.david.relight, 'wrong shadow cache')
+        const customFeed = monitor(),
+          customImage = canvas.toDataURL()
+        check(customImage !== before, 'model failed')
+        const painted = { ...custom, modelOriginal: true }
+        await render(painted)
+        const paintFeed = monitor()
+        check(changed(customFeed, paintFeed) && canvas.toDataURL() !== customImage, 'material toggle')
+        check(
+          studio.head.material.length === 2 && studio.feed.head.material.length === 2,
+          'studio grouping',
+        )
+        if (!i) {
+          const pixels = await capture(false)
+          // Both halves of the PNG and the blue handle should be visible.
+          const strong = [0, 0, 0]
+          for (let i = 0; i < pixels.length; i += 4) {
+            for (let k = 0; k < 3; k++) {
+              if (pixels[i + k] > 60 + Math.max(pixels[i + ((k + 1) % 3)], pixels[i + ((k + 2) % 3)]))
+                strong[k]++
+            }
+          }
+          check(
+            strong.every((n) => n > 300),
+            'material colours missing ' + strong,
+          )
+          mapped = await checkPNG()
+        }
+        await render(custom)
+        check(!changed(customFeed, monitor()) && canvas.toDataURL() === customImage, 'clay return')
+        if (!i) {
+          const initial = seatMap(portrait)
+          let visible = 0,
+            blocked = 0
+          for (let k = 0; k < initial.length; k += 4) {
+            if (initial[k] > 0) visible++
+            if (initial[k] < initial[k + 1]) blocked++
+          }
+          check(visible > 100 && blocked > 100, 'empty podium shadow')
+          const moved = {
+            ...custom,
+            lights: custom.lights.map((l, i) => (i ? l : { ...l, azimuth: l.azimuth + 65 })),
+          }
+          await render(moved)
+          const rotated = seatMap(portrait)
+          check(changed(initial, rotated), 'podium ignored light move')
+          await render({ ...custom, stage: { ...defaultStage, visible: false } })
+          check(!changed(rotated, seatMap(portrait)), 'traced a hidden podium')
+          await render({ ...custom, stage: { ...defaultStage, diameter: 0.68, height: 0.87 } })
+          check(changed(initial, seatMap(portrait)), 'podium ignored resizing')
+          // A large model on the floor, viewed across a long, shallow
+          // stretch of paper. Adding inactive fixtures changes the tile
+          // budget without moving the camera or invalidating the pose.
+          const wide = {
+            ...original,
+            stage: { ...defaultStage, scale: 4, visible: false },
+            zoom: 48,
+            modelPose: { ...fittedModel, scale: 10 },
+            subjectY: scaledHeight(subjectY, 10),
+          }
+          const idle = Array.from({ length: 6 - wide.lights.length }, (_, j) => ({
+            ...wide.lights[0],
+            id: 'idle' + j,
+            on: false,
+          }))
+          for (const lights of [wide.lights, [...wide.lights, ...idle], wide.lights]) {
+            await render({ ...wide, lights })
+            const { surfaceData, tileSize } = portrait.relight
+            check(
+              surfaceData.viewport.z === tileSize.x && surfaceData.viewport.w === tileSize.y,
+              'stage raster and shadow tile differ',
+            )
+            const peak = coveRipple(await capture(false))
+            check(peak < 4, 'horizontal bands on the cove: ' + peak)
+          }
+          await render(custom)
+          check(
+            !changed(initial, seatMap(portrait)) && canvas.toDataURL() === customImage,
+            'podium shadow failed to return',
+          )
+        }
+        await render({ ...custom, lights: presets[4].lights })
+        check(
+          changed(customFeed, monitor()) && canvas.toDataURL() !== customImage,
+          'clay lighting did not change',
+        )
+        if (!i) {
+          output.textContent = 'Checking clay exports and model swaps…'
+          const tree = portrait.tree
+          const resized = {
+            ...custom,
+            modelPose: { ...fittedModel, scale: 1.4 },
+            subjectY: scaledHeight(subjectY, 1.4),
+          }
+          await render(resized)
+          check(portrait.tree === tree, 'resizing rebuilt the shadow tree')
+          check(studio.feed.head.scale.y === 1.4 && studio.head.scale.y === 1.4, 'studio scale')
+          check(changed(customFeed, monitor()) && canvas.toDataURL() !== customImage, 'scale unchanged')
+          const prevFeed = monitor(),
+            prevFrame = canvas.toDataURL()
+          const pose = { seat: 0, x: 0.047, y: 0.032, z: -0.068, rx: 13, ry: -21, rz: -8, scale: 1.4 }
+          await render({ ...resized, modelPose: pose })
+          check(changed(prevFeed, monitor()) && canvas.toDataURL() !== prevFrame, 'pose unchanged')
+          check(studio.feed.head.matrix.equals(studio.head.matrix), 'monitor transform')
+          check(portrait.tree === tree, 'transform rebuilt the shadow tree')
+          check(
+            geometry.getAttribute('importBounce') === bounce && bounce.version === 1,
+            'rebaked on edit',
+          )
+          check(
+            portrait.relight.surface === surface && surfaceBake(geometry) === bake,
+            'pose rebuilt field',
+          )
+          check(surface.mesh.matrixWorld.equals(portrait.head.matrixWorld), 'display surface drifted')
+          const local = portrait.head.position.clone().sub(portrait.common.modelOrigin.value)
+          check(local.length() < 1e-6, 'shadow origin mismatch')
+          clay = await checkPNG()
+          await render(custom)
+          check(!changed(customFeed, monitor()) && canvas.toDataURL() === customImage, 'scale return')
+        }
+        // Keep one accepted model through multiple previews. Rebuilding its
+        // material passes on Cancel must recover the exact textured image.
+        await render(painted)
+        const acceptedImage = canvas.toDataURL()
+        let released = 0
+        geometry.addEventListener('dispose', () => released++)
+        for (let n = 0; n < 2; n++) {
+          const candidate = await readModel(data)
+          candidate.geometry.addEventListener('dispose', () => released++)
+          portrait.setSubject(candidate.geometry, true)
+          studio.setSubject(candidate.geometry)
+          await render(custom)
+          check(released === n, 'preview released the wrong number of meshes')
+        }
+        if (i % 2) portrait.acceptReplacement()
+        else {
+          portrait.setSubject(geometry)
+          studio.setSubject(geometry)
+          await render(painted)
+          check(canvas.toDataURL() === acceptedImage, 'cancel lost portrait textures')
+          check(!changed(paintFeed, monitor()), 'cancel lost studio textures')
+        }
+        check(released === 2, 'preview retained an unused mesh')
+        portrait.setSubject()
+        studio.setSubject()
+        await render(original)
+        check(released === 3, 'mesh retained after returning to David')
+        check(canvas.toDataURL() === start && !changed(monitor(), baseline), 'David did not return')
+        const counts = [portrait, studio].flatMap((view) => {
+          const { memory, programs } = view.renderer.info
+          return [memory.textures, memory.geometries, programs.length]
+        })
+        if (memory)
+          check(
+            counts.every((n, j) => n <= memory[j]),
+            'resource growth ' + memory + ' to ' + counts,
+          )
+        memory = counts
+      }
+      check(
+        !portrait.renderer.getContext().getError() && !studio.renderer.getContext().getError(),
+        'GL error',
+      )
+      output.textContent =
+        'PASS · camera, exposure, monitor, 5 swaps · live/trace mean difference ' +
+        david +
+        ' · clay ' +
+        clay +
+        ' · original ' +
+        mapped +
+        ' · stable resources ' +
+        memory
+    }
+    run().catch((error) => {
+      output.textContent = 'FAIL · ' + error.message
+      console.error(error)
+    })
+  </script>
+</html>

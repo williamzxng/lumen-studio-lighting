@@ -1,4 +1,4 @@
-import { Matrix4, type Camera, type Mesh } from 'three'
+import { Matrix4, PerspectiveCamera, type Camera, type Mesh } from 'three'
 import { clamp } from '../lighting.ts'
 
 export type Label = { x: number; y: number; w: number }
@@ -66,11 +66,18 @@ export function trackLabel(
 // The stand-in has a small irregular silhouette. Project its actual vertices
 // only when the view or bust rotates. A rotated world box overestimates the
 // space needed by as much as half a label, especially in the top view.
-export function subjectBounds(head: Mesh, camera: Camera, width: number, height: number): Bounds {
+export function subjectBounds(
+  head: Mesh,
+  camera: Camera,
+  width: number,
+  height: number,
+  padding = 11,
+): Bounds {
   const m = new Matrix4()
     .multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     .multiply(head.matrixWorld).elements
   const a = head.geometry.getAttribute('position')
+  const near = camera instanceof PerspectiveCamera ? camera.near : 0
   let left = Infinity,
     right = -Infinity,
     top = -Infinity,
@@ -79,7 +86,11 @@ export function subjectBounds(head: Mesh, camera: Camera, width: number, height:
     const x = a.getX(i),
       y = a.getY(i),
       z = a.getZ(i)
-    const w = 1 / (m[3] * x + m[7] * y + m[11] * z + m[15])
+    // The lens can reach the surface in close-ups. Do not project clipped
+    // vertices backwards through the eye, or divide by zero there.
+    const depth = m[3] * x + m[7] * y + m[11] * z + m[15]
+    if (depth <= near) continue
+    const w = 1 / depth
     const u = (m[0] * x + m[4] * y + m[8] * z + m[12]) * w
     const v = (m[1] * x + m[5] * y + m[9] * z + m[13]) * w
     left = Math.min(left, u)
@@ -87,12 +98,21 @@ export function subjectBounds(head: Mesh, camera: Camera, width: number, height:
     top = Math.max(top, v)
     bottom = Math.min(bottom, v)
   }
+  if (left === Infinity) return { left: 0, right: width, top: 0, bottom: height }
   return {
-    left: ((1 + left) * width) / 2 - 11,
-    right: ((1 + right) * width) / 2 + 11,
-    top: ((1 - top) * height) / 2 - 11,
-    bottom: ((1 - bottom) * height) / 2 + 11,
+    left: ((1 + left) * width) / 2 - padding,
+    right: ((1 + right) * width) / 2 + padding,
+    top: ((1 - top) * height) / 2 - padding,
+    bottom: ((1 - bottom) * height) / 2 + padding,
   }
+}
+
+// The original 340 × 300 cards have about 15 pixels above and below David.
+// The desktop strip trims the sides to a square, so reserve that width too.
+export function thumbnailCrop({ left, right, top, bottom }: Bounds) {
+  const height = Math.max(right - left, bottom - top) / 0.9
+  const width = height * (340 / 300)
+  return { x: (left + right - width) / 2, y: (top + bottom - height) / 2, width, height }
 }
 
 export function covers(label: Label, box?: Bounds, halfHeight = 15) {

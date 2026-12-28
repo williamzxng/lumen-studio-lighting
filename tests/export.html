@@ -21,7 +21,7 @@
   <canvas></canvas>
   <script type="module">
     import { Portrait } from '../src/scene/Portrait.ts'
-    import { presets, neutralRig } from '../src/lighting.ts'
+    import { presets, neutralRig, cameraDefaults } from '../src/lighting.ts'
     const canvas = document.querySelector('canvas')
     const out = document.querySelector('output')
     const rig = presets.find((p) => p.id === 'aqua')
@@ -57,6 +57,15 @@
     }
     await loaded
     const before = snapshot()
+    for (const distance of [0.25, 2.12, 5]) {
+      const current = { ...rig, camera: { ...cameraDefaults, distance } }
+      portrait.capturePreview(current, () => {
+        const image = snapshot()
+        const card = portrait.thumbnail()
+        check(card.startsWith('data:image/jpeg;'), 'missing thumbnail')
+        check(image === snapshot(), 'thumbnail changed camera or lighting')
+      })
+    }
     const neutral = portrait.capturePreview(neutralRig(rig), snapshot)
     check(neutral !== before && snapshot() === before, 'thumbnail replaced the editor image')
     const live = await png(false)

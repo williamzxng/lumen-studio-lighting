@@ -1,0 +1,56 @@
+#usda 1.0
+(
+    defaultPrim = "Lumen_Three_point"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "Lumen_Three_point"
+{
+    def RectLight "L01_Key_Softbox" (
+        prepend apiSchemas = ["ColorSpaceAPI"]
+    )
+    {
+        uniform token colorSpace:name = "lin_rec709_scene"
+        color3f inputs:color = (1, 0.8631572135, 0.7156935005)
+        float inputs:intensity = 4.398229715
+        bool inputs:normalize = true
+        float inputs:width = 0.5576
+        float inputs:height = 0.68
+        custom string userProperties:lumenName = "Key"
+        custom float userProperties:lumenPowerPercent = 100
+        matrix4d xformOp:transform = ((0.504668167, -0.8633134085, 0, 0), (0.4407543182, 0.2576522867, 0.8598551797, 0), (-0.742324506, -0.4339415374, 0.51053802, 0), (-0.9451028327, -0.55247991, 0.65, 1))
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def DiskLight "L02_Fill_Octabox" (
+        prepend apiSchemas = ["ColorSpaceAPI"]
+    )
+    {
+        uniform token colorSpace:name = "lin_rec709_scene"
+        color3f inputs:color = (0.5647115057, 0.7230551289, 1)
+        float inputs:intensity = 0.4838052687
+        bool inputs:normalize = true
+        float inputs:radius = 0.45
+        custom string userProperties:lumenName = "Fill"
+        custom float userProperties:lumenPowerPercent = 11
+        matrix4d xformOp:transform = ((0.6302363455, 0.7764033416, 0, 0), (-0.1180819228, 0.0958516218, 0.9883668985, 0), (0.7673713627, -0.6229047422, 0.1520883752, 0), (0.9586568249, -0.7781784822, 0.19, 1))
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "L03_Rim_Stripbox" (
+        prepend apiSchemas = ["ColorSpaceAPI"]
+    )
+    {
+        uniform token colorSpace:name = "lin_rec709_scene"
+        color3f inputs:color = (0.5457244614, 0.7304607401, 1)
+        float inputs:intensity = 3.6945129606
+        bool inputs:normalize = true
+        float inputs:width = 0.2378
+        float inputs:height = 0.82
+        custom string userProperties:lumenName = "Rim"
+        custom float userProperties:lumenPowerPercent = 84
+        matrix4d xformOp:transform = ((-0.7542743181, 0.6565594056, 0, 0), (-0.2889342071, -0.3319359225, 0.8979618964, 0), (0.5895653289, 0.677309597, 0.4400732129, 0), (0.7502310401, 0.8618869844, 0.56, 1))
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+}

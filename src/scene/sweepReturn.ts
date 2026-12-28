@@ -15,9 +15,12 @@ type Source = {
 // a camera orbit must never change the sample positions on the paper.
 const rings = 24,
   sectors = 32,
-  yc = 1.39
-function paperPoints() {
+  castHeight = 1.39
+function paperPoints(yc: number, spread = 1) {
   const points = []
+  const delta = new Vector3()
+  const wall = 2.55 * spread
+  const core = wall - 0.7
   for (let row = 0; row < rings; row++) {
     const y = (2 * (row + 0.5)) / rings - 1
     const r = Math.sqrt(1 - y * y)
@@ -25,16 +28,16 @@ function paperPoints() {
       const a = (2 * Math.PI * (i + (row % 2 ? 0.75 : 0.25))) / sectors
       const x = r * Math.cos(a),
         z = r * Math.sin(a)
-      const bound = 2.55 / Math.max(Math.abs(x), Math.abs(z))
+      const bound = wall / Math.max(Math.abs(x), Math.abs(z))
       if (y > 0 && yc + bound * y >= 7) continue
       let hi = y < 0 ? Math.min(-yc / y, bound) : bound,
         lo = 0
       // Signed offset from the 70 cm rounded core in intersect.glsl.
       const offset = (t: number) =>
-        new Vector3(
-          Math.sign(x) * Math.max(0, t * Math.abs(x) - 1.85),
+        delta.set(
+          Math.sign(x) * Math.max(0, t * Math.abs(x) - core),
           Math.min(0, yc + t * y - 0.7),
-          Math.sign(z) * Math.max(0, t * Math.abs(z) - 1.85),
+          Math.sign(z) * Math.max(0, t * Math.abs(z) - core),
         )
       for (let k = 0; k < 14; k++) {
         const mid = (lo + hi) / 2
@@ -47,7 +50,17 @@ function paperPoints() {
   }
   return new Float32Array(points)
 }
-const points = paperPoints()
+const castPoints = paperPoints(castHeight)
+// Reuse the floor samples across both views and all lamp changes. A model
+// on the floor sees a different solid angle than a bust on the column.
+let floorSamples: { height: number; spread: number; points: Float32Array } | undefined
+function pointsAt(height: number, spread: number) {
+  if (height === castHeight && spread === 1) return castPoints
+  const y = Math.min(6.999, Math.max(0.001, height))
+  if (floorSamples?.height !== y || floorSamples.spread !== spread)
+    floorSamples = { height: y, spread, points: paperPoints(y, spread) }
+  return floorSamples.points
+}
 const origin = new Vector3(),
   normal = new Vector3()
 const weights = new Float64Array(6)
@@ -62,7 +75,10 @@ export function sweepReturn(
   paper: Color,
   sources: Source[],
   count: number,
+  height = castHeight,
+  spread = 1,
 ) {
+  const points = pointsAt(height, Math.max(1, spread))
   const plus = positive.elements,
     minus = negative.elements
   plus.fill(0)

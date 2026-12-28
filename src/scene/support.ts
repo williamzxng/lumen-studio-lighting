@@ -7,6 +7,8 @@ import { Parts, finishes as f, type Point } from './equipmentParts.ts'
 const lightFootprint = { radius: 0.31, angle: 0.42 }
 // Separate all three feet in the default operator view.
 const cameraFootprint = { radius: 0.4, angle: 0.84 }
+const tripodHeight = 1.24
+const bowlHeight = tripodHeight + 0.036
 const shadowScale = 1.72
 const tau = Math.PI * 2
 
@@ -69,7 +71,7 @@ export function contact(
 
 function legParts(camera: boolean) {
   const parts = new Parts()
-  const height = camera ? 1.24 : 0.34
+  const height = camera ? tripodHeight : 0.34
   const spreader = camera ? 0.47 : 0.098
   const { radius, angle } = camera ? cameraFootprint : lightFootprint
   for (let i = 0; i < 3; i++) {
@@ -134,7 +136,7 @@ function legParts(camera: boolean) {
   }
   if (camera) {
     parts.add(new T.CylinderGeometry(0.075, 0.048, 0.045, 16), f.black, [0, height - 0.0245, 0])
-    parts.rod([0, height - 0.003, 0], [0, height + 0.036, 0], 0.08, f.graphite, 16)
+    parts.rod([0, height - 0.003, 0], [0, bowlHeight, 0], 0.08, f.graphite, 16)
     parts.rod([0, height + 0.023, 0], [0, height + 0.03, 0], 0.081, f.satin, 16, true)
   } else {
     parts.rod([0, 0.072, 0], [0, height, 0], 0.023, f.graphite, 16)
@@ -231,8 +233,8 @@ export function stand(parent: T.Object3D) {
 export function photoCamera(feed?: T.Texture) {
   const group = new T.Group()
   group.name = 'Portrait camera'
-  legParts(true).build(group, 'Twin-tube camera tripod')
-  contact(group, cameraFootprint.radius * shadowScale, 0.21, true, cameraFootprint.angle)
+  const legs = legParts(true).build(group, 'Twin-tube camera tripod')
+  const shadow = contact(group, cameraFootprint.radius * shadowScale, 0.21, true, cameraFootprint.angle)
   group.position.set(portraitCamera[0], 0, portraitCamera[2])
   const rig = cinemaBody(group, feed)
   rig.position.y = portraitCamera[1]
@@ -247,17 +249,29 @@ export function photoCamera(feed?: T.Texture) {
   const hit = new T.Vector3(),
     axis = new T.Vector3(),
     top = new T.Vector3()
+  // Reduce the diagram's footprint on a tight orbit. Keep the optical
+  // centre at its real height and extend the legs to meet the smaller head.
+  function fit(height: number, scale: number) {
+    rig.position.y = height
+    rig.scale.setScalar(scale)
+    shadow.scale.setScalar(scale)
+    const close = (height - 0.155 * scale) / bowlHeight
+    const normal = (height - 0.155) / (portraitCamera[1] - 0.155)
+    const extension = T.MathUtils.lerp(close, normal, T.MathUtils.smoothstep(scale, 0.8, 1))
+    legs.scale.set(scale, extension, scale)
+  }
   function grip(ray: T.Ray, padding: number) {
+    const scale = rig.scale.x
     local.copy(ray).applyMatrix4(inverse.copy(rig.matrixWorld).invert())
     for (const bounds of [bodyBox, lcdBox]) {
-      if (local.intersectBox(box.copy(bounds).expandByScalar(padding), hit))
+      if (local.intersectBox(box.copy(bounds).expandByScalar(padding / scale), hit))
         return hit.clone().applyMatrix4(rig.matrixWorld)
     }
     // Include the space between the tubes, narrowing towards the collar.
-    top.copy(group.position).setY(1.3)
+    top.copy(group.position).setY(rig.position.y - 0.155 * scale)
     const gap = ray.distanceSqToSegment(group.position, top, hit, axis)
-    const radius = T.MathUtils.lerp(cameraFootprint.radius, 0.055, axis.y / 1.3) + padding
+    const radius = T.MathUtils.lerp(cameraFootprint.radius, 0.055, axis.y / top.y) * scale + padding
     if (gap <= radius * radius) return hit.clone()
   }
-  return Object.assign(group, { body: rig, grip })
+  return Object.assign(group, { body: rig, grip, legs, fit })
 }

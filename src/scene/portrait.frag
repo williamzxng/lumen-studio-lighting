@@ -2,6 +2,9 @@ varying vec3 vPosition;
 varying vec3 vNormal;
 varying float vAO;
 varying vec2 vRelief;
+#ifdef ORIGINAL
+vec4 cm,gr;
+#endif
 float alpha2;
 float dielectric;
 vec3 surfaceColour;
@@ -44,12 +47,18 @@ vec3 incoming(int i,vec3 p,vec3 n,vec3 v,vec2 xi,bool secondary){
     vec3 start=p+n*.00068;
     float limit=sqrt(d2)-.0005;
     if(plinth(start,L,tmp)<limit)return vec3(0.);
-    // Skip a BVH walk for rays missing a conservative bound on the head.
-    vec3 m=start-vec3(0.,1.38,0.);
-    vec3 closest=m+L*clamp(-dot(m,L),0.,limit);
-    if(dot(closest,closest)<.23&&castRay(start,L,tmp)<limit)return vec3(0.);
+    if(!missesSubject(start,L,limit,.23)&&castRay(start,L,tmp)<limit)return vec3(0.);
   #else
     vis*=visibility(i,p+n*.002,nl);
+  #endif
+  #ifdef ORIGINAL
+    if(!secondary){
+      float spread=0.;
+      #ifndef TRACE
+        spread=lampSpread(l,d2);
+      #endif
+      return l.radiance*(emission*nl*vis/d2)*materialLight(cm,gr.w,n,v,L,spread);
+    }
   #endif
   float spec=0.;
   if(!secondary){
@@ -89,7 +98,7 @@ vec3 indirect(vec3 p,vec3 n,vec2 pixel,vec2 xi){
     vec3 start=p+n*.0008;
     float distance=castRay(start,wi,hitN);
     float base=plinth(start,wi,baseN);
-    bool stone=distance<min(1.,base);
+    bool stone=distance<min(max(1.,modelScale),base);
     if(stone){
       throughput*=albedo;
     }else if(base<10.){
@@ -98,7 +107,7 @@ vec3 indirect(vec3 p,vec3 n,vec2 pixel,vec2 xi){
       throughput*=basePaint*.87;
     }else{
       distance=sweepHit(start,wi,hitN);
-      if(distance>16.)break;
+      if(distance>50.)break;
       throughput*=backdrop;
     }
     p=start+wi*distance;
@@ -117,8 +126,15 @@ void main(){
   vec3 rho=albedo;
   alpha2=surface==1?.12:.046;
   dielectric=.033;
+  #ifdef ORIGINAL
+    vec3 geometric=n;
+    float occlusion=readMaterial(p,n,cm,gr);
+    #ifndef TRACE
+      occlusion=previewOcclusion(occlusion,vAO,cm.a);
+    #endif
+  #else
   if(surface==0){
-    vec3 stone=inverseTurn*p-vec3(0.,1.38,0.);
+    vec3 stone=modelPoint(p)-vec3(0.,1.38,0.);
     #ifdef TRACE
       // Trace the untextured plaster. Its fine pigment is recombined only
       // after filtering the illumination, so noise reduction cannot wipe it.
@@ -130,12 +146,21 @@ void main(){
     #endif
   }else if(surface==2)honedMarble(inverseSet*p,rho,alpha2);
   surfaceColour=surface==2?rho:albedo;
+  #endif
   vec2 xy=gl_FragCoord.xy;
   vec2 random=vec2(hash(xy),hash(xy.yx+239.));
   vec2 sampleUV=fract(vec2(.754877666,.569840296)*sampleIndex+random);
   vec3 result=illuminate(p,n,v,sampleUV,false);
   #ifdef TRACE
     bounceOut=vec4(0.,0.,0.,bounceWeight);
+  #endif
+  #ifdef ORIGINAL
+    result+=materialRoom(cm,gr,n,v,occlusion,ambientRoom,sky);
+    #ifdef TRACE
+      if(bounceWeight>0.)bounceOut.rgb=indirect(p,geometric,xy,sampleUV)*cm.rgb*(1.-cm.a)*occlusion;
+    #endif
+    gl_FragColor=vec4(result,weight);
+    return;
   #endif
   if(surface==0) {
     float ao=clamp(vAO,0.,1.);

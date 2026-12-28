@@ -1,12 +1,26 @@
 # Lumen · Studio Lighting
 
-**[Open the studio ↗](https://lumen-studio-lighting.williamzxng.chatgpt.site/)**  ·  [First lesson](#your-first-portrait)  ·  [Gallery](docs/gallery.md)  ·  [Run locally](#run-locally)
+**[Open the studio ↗](https://lumen-studio-lighting.williamzxng.chatgpt.site/)**  ·  [Patch notes](CHANGELOG.md)  ·  [First lesson](#your-first-portrait)  ·  [Gallery](docs/gallery.md)  ·  [Run locally](#run-locally)
 
-Lumen is a free, interactive way to learn portrait lighting. Move a light around Michelangelo’s *David* and watch the shadow of his nose travel across his cheek. You can see the portrait and the lights that made it side by side.
+Lumen is a free, interactive studio for learning portrait lighting. Move a light around Michelangelo’s *David* and watch the shadow of his nose travel across his cheek. See the portrait and the lights that made it side by side, then try the same setup on your own 3D model.
 
-It runs in your browser. You don’t need an account, a camera or any 3D experience.
+Everything runs in your browser. You can try all 40 lighting setups, import models and save presets without an account.
 
 [![Lumen showing a portrait of David on the left and the three lights, camera and controls that produced it on the right](docs/images/studio.jpg)](https://lumen-studio-lighting.williamzxng.chatgpt.site/)
+
+## What’s new in 0.2.0
+
+| What you want to do | Where to start |
+| --- | --- |
+| Light your own model | Click the **cube** beside **Export**. Open a GLB, OBJ or STL, then compare its original materials with **Clay**. Lumen fits the model and prepares shadows in the background. |
+| Take the lights into Blender | Choose **Export → Blender lights (.usda)**. Each enabled light stays editable. [Try the Three-point example](#try-three-point-in-blender). |
+| Set up a shot | Click the **tripod** or open **Scene → Camera**. Adjust height, distance, tilt, roll, focal length, zoom and exposure. |
+| Make room for a larger subject | Increase **Scene spacing** to move the lights and camera outwards. Resize or hide the **Podium**, then pick a **Focus point** on the model. |
+| Build a lighting lesson | Select a light and choose **Edit light** to name, duplicate, lock, reset or remove it. **Learn** recognises roles such as Key, Fill and Rim in custom setups. |
+| Keep or share your work | Save a thumbnail in this browser, export a setup or camera as JSON, copy a setup link or copy a written lighting description. PNG export now includes crop and resolution controls. |
+| Change language | Click the **globe** beside **Scene**. Search 80 language options by name, country or code. Each entry shows its native and English names. |
+
+[Full patch notes](CHANGELOG.md) · [Controls and shortcuts](docs/controls.md) · [Run this version locally](#run-locally)
 
 ## Your first portrait
 
@@ -34,7 +48,7 @@ Choose **Keep edits** to take your changes back to the studio. If you’ve only 
 
 ## Same face, different mood
 
-Select the name above the portrait to browse 40 lighting setups. Switch between them with **↑** and **↓**. The camera stays put so you can see exactly what changed.
+Select the name above the portrait to browse 40 lighting setups. Switch between the built-in looks with **↑** and **↓**. The camera stays put so you can see exactly what changed.
 
 <table>
   <tr>
@@ -54,15 +68,36 @@ Select the name above the portrait to browse 40 lighting setups. Switch between 
   </tr>
 </table>
 
-Want to build your own? Choose **Blank scene** at the end of the list, then **Add first light**. Drag the stand to move it. Select its name to change the brightness, size or colour.
+Want to build your own? Choose **Blank scene** after the built-in setups, then **Add first light**. Drag the stand to move it. Select its name to change the brightness, size or colour.
 
-## Working in the studio
+## Light your own model
 
-- **Change the angle.** Drag the portrait to turn David. Drag the studio floor to look around the set. Drag the tripod to move the camera.
-- **Compare an edit.** Select the split icon beside **Learn** and drag the divider across the portrait to see before and after.
-- **Save a setup.** Choose **… → Save preset**. Saved setups stay in this browser on this device.
-- **Download an image.** Use the download arrow above the portrait to save a PNG. On supported devices, **… → Path-traced PNG** takes longer and calculates how light bounces between surfaces.
-- **Start over.** Press **R** or choose **Reset scene** to restore the current setup.
+1. Click the **cube → Choose model** and select a static GLB, OBJ or STL. For a textured OBJ, select the OBJ, MTL and image files together. Lumen starts with **Original** when it finds supported materials or vertex colours and uses **Clay** otherwise.
+2. In **Edit model**, press **W** to move, **E** to rotate or **R** to scale. For a full-length figure, turn off **Show podium** and click **Place on floor**. Choose **Set** to keep the placement or **Cancel** to go back.
+3. Open **Scene → Focus point → Pick on model** and click a feature such as an eye. The camera and subject lights follow it. To aim one light independently, select it and use **Position → Pick on model**.
+4. Click the tripod. Try a **35 mm** lens up close, then move back and switch to **85 mm**. Match the crop and compare how the proportions change. Aperture, shutter speed and ISO affect exposure only.
+
+Models stay on your device. Lumen simplifies dense meshes on a working copy and lets you keep editing while HD lighting finishes. See [supported materials, file limits and placement controls](docs/controls.md#import-model).
+
+## Try Three-point in Blender
+
+The files below all come from the setup shown at the top of this page. Open a file on GitHub and choose **Download raw file**.
+
+| Example | How to use it |
+| --- | --- |
+| [Blender lights · USDA](examples/three-point.usda) | In Blender, choose **File → Import → Universal Scene Description**. Turn off **Set Frame Range** to keep your timeline. Move the parent Empty to your subject’s face, then adjust Key, Fill and Rim individually. |
+| [Lumen setup · JSON](examples/three-point.json) | Choose **… → Import JSON** in Lumen to load the lights, backdrop and framing. |
+| [Camera only · JSON](examples/three-point-camera.json) | Use the same import menu to restore the camera while keeping your current lights and stage. |
+
+To export your own rig, click the download arrow above the portrait and choose **Blender lights (.usda)**. The file contains the enabled lights. Models, cameras, flags and reflectors stay out of it. Blender approximates fixture shapes and power, so fine-tune the result for your materials. [Blender export guide](docs/controls.md#export-blender-lights)
+
+## Save and share
+
+- **Save locally.** Choose **… → Save preset**. Your thumbnail appears after **Blank scene**. Click it to apply the lighting while keeping the camera in place. To recall the original shot, open **Saved** and click the camera under the thumbnail.
+- **Manage presets.** Rename or delete a card in **Saved**. Open **Save preset** again to update it or save a copy. After a reload, **Recover** can restore unsaved edits from the same tab.
+- **Back up a setup.** Presets stay in this browser profile on this site. Clearing site data removes them. Use **Export → Export JSON** before switching browsers or devices. Reopen any custom model separately.
+- **Share a setup.** Under **Export**, choose **Copy setup link** for an interactive setup or **Copy lighting description** for a written breakdown. Anyone with the link can read the settings. Model files and textures stay private.
+- **Save a picture.** Choose **Export → Output size** to preview a crop and pick the dimensions. Use **Export PNG** for the current view or **Path-traced PNG** on supported devices for a longer render with bounced light.
 
 On a phone, swipe through the pictures below the portrait and switch between **Studio** and **Lights**. If movement feels slow, open **…** and turn off **HD lighting** if available.
 
@@ -75,6 +110,7 @@ Lumen renders both views entirely in your browser. **React** and **TypeScript** 
 - **Two models, one setup.** The HD portrait uses a museum scan of David’s head refined to 1.9 million triangles. The studio view uses a lighter version with 64,800 triangles to keep camera movement smooth.
 - **Soft shadows in real time.** A 3D map called a *signed distance field* records how far each point in space is from the sculpture. The [shadow shader](src/scene/surfaceLighting.frag) uses it to skip empty space and take finer steps around the curls as it traces paths towards each lamp.
 - **Fast edits.** A [C++ tool](scripts/bounce.cpp) precomputes how light bounces across the plaster. During editing, the [HD renderer](src/scene/Sculpture.ts) stores each lamp’s contribution separately on the GPU. Move one lamp and it reuses the results for the others.
+- **Imported models.** A [background worker](src/scene/prepareModel.worker.ts) reads local files and uses meshoptimizer to simplify dense meshes. A [second worker](src/scene/importLighting.worker.ts) builds a distance field and estimates ambient occlusion and reflected light. The HD renderer reuses that data as you move the model.
 - **Surface and colour.** A [material shader](src/scene/grain.glsl) adds fine plaster grain that stays fixed to the surface as David turns. A [lookup table](src/scene/display.glsl) built from Blender’s AgX colour transform helps preserve detail in bright highlights.
 
 [Explore the rendering pipeline, path-traced exports and performance tests](docs/rendering.md)

@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "kind": "lumen.camera",
+  "cameraAngle": 0,
+  "zoom": 100,
+  "exposure": 0,
+  "camera": {
+    "height": 1.455,
+    "distance": 2.12,
+    "tilt": 0,
+    "roll": 0,
+    "focalLength": 62,
+    "aperture": 4,
+    "shutter": 125,
+    "iso": 100
+  },
+  "sceneScale": 1,
+  "world": {
+    "units": "m",
+    "up": "+Y",
+    "forward": "-Z",
+    "position": [
+      0,
+      1.455,
+      2.12
+    ],
+    "quaternionXYZW": [
+      -0.017770542387685474,
+      0.016816266983564643,
+      0.00029892367670475667,
+      0.9997006210024183
+    ],
+    "verticalFovDegrees": 24.264696611038822,
+    "aspect": 1.0434782608695652
+  }
+}

@@ -1,9 +1,19 @@
+import { pendingLighting } from './prepareLighting'
+import { encodePNG, type Output } from '../output'
+import { subjectBounds, thumbnailCrop } from './markerBounds'
+import { pickFocus } from './subject'
+import { originalPass, releaseModelPasses } from './materials'
+import materialVertex from './material.vert?raw'
+import materialGLSL from './material.glsl?raw'
+import pbr from './pbr.glsl?raw'
 import * as T from 'three'
 import { MeshBVH, MeshBVHUniformStruct, type SerializedBVH } from 'three-mesh-bvh'
-import { portraitAim, portraitCamera, portraitZoom, MAX_LIGHTS, type Rig } from '../lighting.ts'
+import { cameraDefaults, exposureEV, MAX_LIGHTS, type Rig } from '../lighting.ts'
+import { frameCamera, placeSubject, placePodium } from './frameCamera'
 import { lightingUniforms, setLighting } from './emitters.ts'
-import { surround, loadHead, pedestalGeometry, release } from './model.ts'
-import { Relight, rayShader, screenVertex } from './Relight'
+import { extendPaper, surround, loadHead, pedestalGeometry, release } from './model.ts'
+import { Relight, rayShader } from './Relight'
+import { screenVertex } from './screenVertex'
 import { Sculpture } from './Sculpture'
 import { lightKeys } from './relighting'
 import shared from './light.glsl?raw'
@@ -35,7 +45,10 @@ const linearBuffer = (hdr: boolean, count = 1) =>
 export class Portrait {
   private renderer: T.WebGLRenderer
   private scene = new T.Scene()
-  private camera = new T.PerspectiveCamera(20, 1, 0.1, 20)
+  private overlay?: T.Scene
+  readonly camera = new T.PerspectiveCamera(20, 1, 0.1, 20)
+  private originalLive?: T.ShaderMaterial[]
+  private originalFine?: T.ShaderMaterial[]
   private head!: T.Mesh
   private paper!: T.Mesh
   private pedestal!: T.Mesh
@@ -44,9 +57,17 @@ export class Portrait {
   private keys: string[] = []
   private frame = ''
   private exporting = false
+  private bakeDeferred = false
+  private waitingForBake?: Promise<boolean>
   private reportProgress?: (progress: number) => void
   private tree = new MeshBVHUniformStruct()
   private treeReady = false
+  private david?: {
+    geometry: T.BufferGeometry
+    relight?: Relight | Sculpture
+    tree: MeshBVHUniformStruct
+    ready: boolean
+  }
   private worker?: Worker
   private modelColor = new T.Color().setRGB(0.68, 0.655, 0.62)
   private matrices = Array.from({ length: MAX_LIGHTS }, () => new T.Matrix4())
@@ -60,7 +81,7 @@ export class Portrait {
       'layout(location=1) out highp vec4 indirectPass; void main(){gl_FragColor=vec4(0.);indirectPass=vec4(0.);}',
     colorWrite: false,
   })
-  private shadowCamera = new T.PerspectiveCamera(64, 1, 0.05, 8)
+  private shadowCamera = new T.PerspectiveCamera(64, 1, 0.05, 24)
   private common = {
     ...lightingUniforms(),
     tree: { value: this.tree },
@@ -156,8 +177,8 @@ export class Portrait {
     const makeMaterial = (fine: boolean) =>
       new T.ShaderMaterial({
         uniforms: params,
-        vertexShader,
-        fragmentShader: (fine ? rayShader : shared + shadow) + shade,
+        vertexShader: materialVertex + vertexShader,
+        fragmentShader: (fine ? rayShader : shared + shadow) + materialGLSL + pbr + shade,
         blending: T.CustomBlending,
         blendSrc: T.SrcAlphaFactor,
         blendDst: T.OneMinusSrcAlphaFactor,
@@ -214,23 +235,110 @@ export class Portrait {
     this.layout()
   }
 
-  private buildTree(data?: SerializedBVH) {
+  pickSubject(x: number, y: number) {
+    if (!this.head || this.stopped || this.suspended) return
+    this.head.updateMatrixWorld()
+    this.camera.updateMatrixWorld()
+    const ray = new T.Raycaster()
+    ray.setFromCamera(new T.Vector2(x, y), this.camera)
+    const hit = ray.intersectObject(this.head, false)[0]
+    if (hit) return pickFocus(this.rig, hit.point)
+  }
+
+  private previousModel?: T.BufferGeometry
+
+  acceptReplacement() {
+    this.previousModel?.dispose()
+    this.previousModel = undefined
+  }
+
+  // Prepare new resources before replacing a working subject. Keep David’s
+  // precomputed renderer separate, including its own ray tree.
+  setSubject(geometry?: T.BufferGeometry, previewReplacement = false) {
+    if (!this.head || this.stopped || this.suspended) throw new Error('Renderer unavailable')
+    if (!geometry && !this.david) return
+    const next = geometry ? new MeshBVHUniformStruct() : undefined
+    if (geometry && next && this.supportsTracing) {
+      try {
+        this.buildTree(undefined, geometry, next)
+      } catch (error) {
+        next.dispose()
+        throw error
+      }
+    }
+    this.cancelExport()
+    this.worker?.terminate()
+    this.worker = undefined
+    if (!this.david) {
+      this.david = {
+        geometry: this.detail,
+        relight: this.relight,
+        tree: this.tree,
+        ready: this.treeReady,
+      }
+    } else {
+      this.relight?.dispose()
+      this.tree.dispose()
+      // Hold only the last accepted mesh across any number of previews.
+      // Discard superseded previews, lighting buffers and acceleration trees.
+      if (previewReplacement && !this.previousModel) {
+        this.previousModel = this.detail
+        releaseModelPasses(this.detail)
+      } else this.detail.dispose()
+    }
+    if (geometry === this.previousModel) this.previousModel = undefined
+    this.detail = this.head.geometry = geometry ?? this.david.geometry
+    this.originalLive = originalPass(this.detail, this.objects[0].live)
+    this.originalFine = originalPass(this.detail, this.objects[0].fine)
+    this.tree = this.common.tree.value = next ?? this.david.tree
+    this.treeReady = geometry ? this.supportsTracing : this.david.ready
+    this.relight = geometry
+      ? this.supportsTracing
+        ? new Relight(this.common, this.modelColor, geometry)
+        : undefined
+      : this.david.relight
+    if (!geometry) this.david = undefined
+    this.bakeDeferred = false
+    if (geometry)
+      pendingLighting(geometry)?.then((ready) => {
+        if (!ready || this.stopped || this.detail !== geometry) return
+        // Never interrupt an export or replace its accumulation buffers.
+        if (this.relight instanceof Relight) this.relight.lightingReady()
+        this.bakeDeferred = true
+        this.showBake()
+      })
+    this.relight?.invalidate()
+    this.shadowKeys = []
+    this.samples = 0
+    this.displayUniforms.film.value = null
+    this.sizePreview()
+  }
+
+  private showBake() {
+    if (!this.bakeDeferred || this.exporting) return
+    this.bakeDeferred = false
+    if (!this.liveRequest) this.liveRequest = requestAnimationFrame(this.draw)
+  }
+
+  private buildTree(data?: SerializedBVH, geometry = this.detail, tree = this.tree) {
     // Ray queries need no vertex colours or normals. Share the positions
     // but keep triangle order independent from the editing mesh.
     const rays = new T.BufferGeometry()
-    rays.setAttribute('position', this.detail.getAttribute('position'))
-    if (!data) rays.setIndex(this.detail.index!.clone())
+    rays.setAttribute('position', geometry.getAttribute('position'))
+    if (!data) rays.setIndex(geometry.index!.clone())
     const bvh = data
       ? MeshBVH.deserialize(data, rays)
       : new MeshBVH(rays, { targetLeafSize: 6, maxDepth: 36 })
-    this.tree.updateFrom(bvh)
-    this.treeReady = true
+    tree.updateFrom(bvh)
+    if (tree === this.tree) this.treeReady = true
   }
 
   private prepareTree() {
     if (this.treeReady) return this.refine()
     if (this.worker) return
+    const source = this.detail
     const complete = (data?: SerializedBVH) => {
+      if (this.detail !== source) return
       this.worker?.terminate()
       this.worker = undefined
       if (this.stopped) return
@@ -323,23 +431,36 @@ export class Portrait {
 
   private shadowMaps() {
     const r = this.renderer
-    // Geometry is fixed until David turns. Only the moved emitter needs
+    // Rotation and model scaling invalidate the whole atlas. A moved emitter needs
     // a new tile, and power, colour and lens edits reuse the entire atlas.
     const cam = this.shadowCamera
+    const paperVisible = this.paper.visible
     let started = false
     for (let i = 0; i < this.common.lampCount.value; i++) {
       const { origin } = this.common.lamps.value[i]
-      const key = [this.rig.turn, origin.x, origin.y, origin.z].join('/')
+      const key = [
+        this.rig.turn,
+        this.rig.sceneTurn,
+        JSON.stringify(this.rig.modelPose),
+        JSON.stringify(this.rig.stage),
+        origin.x,
+        origin.y,
+        origin.z,
+      ].join('/')
       if (this.shadowKeys[i] === key) continue
       this.shadowKeys[i] = key
       if (!started) {
         started = true
+        // The inside of the convex sweep receives shadows. Including it
+        // as a blocker causes self-shadow bands at grazing angles.
+        this.paper.visible = false
         this.scene.overrideMaterial = this.depth
         r.setRenderTarget(this.atlas)
         r.setScissorTest(true)
       }
       cam.position.copy(origin)
-      cam.lookAt(0, 1.39, 0)
+      if (this.rig.modelPose || this.rig.stage) cam.lookAt(this.common.modelCentre.value)
+      else cam.lookAt(0, this.rig.subjectY ?? 1.39, 0)
       cam.updateMatrixWorld()
       this.matrices[i].multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
       const x = (i % 3) * atlasSize,
@@ -350,6 +471,7 @@ export class Portrait {
       r.render(this.scene, cam)
     }
     if (started) {
+      this.paper.visible = paperVisible
       this.scene.overrideMaterial = null
       r.setScissorTest(false)
       r.setViewport(0, 0, this.film.width, this.film.height)
@@ -364,7 +486,15 @@ export class Portrait {
     this.quality = quality && this.supportsTracing
     if (!this.head || this.stopped || this.suspended) return
     if (this.quality !== wasTracing) this.sizePreview()
-    this.displayUniforms.exposure.value = rig.exposure
+    this.displayUniforms.exposure.value = exposureEV(rig)
+    const c = rig.camera ?? cameraDefaults,
+      old = prev.camera ?? cameraDefaults
+    const sameLens =
+      c.height === old.height &&
+      c.distance === old.distance &&
+      c.tilt === old.tilt &&
+      c.roll === old.roll &&
+      c.focalLength === old.focalLength
     const amount = Number(rig.monochrome ?? 0)
     const modeChanged = this.displayUniforms.monochrome.value !== amount
     this.displayUniforms.monochrome.value = amount
@@ -375,6 +505,12 @@ export class Portrait {
       this.displayUniforms.film.value &&
       prev.lights === rig.lights &&
       prev.sweep === rig.sweep &&
+      prev.stage === rig.stage &&
+      prev.aimPoint === rig.aimPoint &&
+      prev.modelPose === rig.modelPose &&
+      prev.modelOriginal === rig.modelOriginal &&
+      prev.subjectY === rig.subjectY &&
+      sameLens &&
       prev.zoom === rig.zoom &&
       prev.sceneTurn === rig.sceneTurn &&
       prev.turn === rig.turn
@@ -382,27 +518,37 @@ export class Portrait {
       // Exposure and Monochrome share the finished lighting pass. If a
       // gesture just scheduled a frame, include it before showing the switch.
       if (!this.liveRequest) {
-        this.renderer.render(this.post, this.camera)
+        this.drawPreview()
         if (modeChanged) this.notify(this.quality ? 'ready' : 'live')
       } else if (modeChanged) this.flushEdit()
       return
     }
     if (this.exporting) this.camera.clearViewOffset()
-    const angle = radians(rig.turn)
-    this.head.rotation.y = angle
+    placeSubject(this.head, rig)
+    placePodium(this.pedestal, rig)
     this.paper.rotation.y = radians(rig.sceneTurn ?? 0)
     this.pedestal.rotation.y = this.paper.rotation.y
     const { enabled, panels } = setLighting(this.common, rig)
     this.keys = lightKeys(rig, enabled, panels, this.relight instanceof Sculpture)
     this.frame =
       this.relight instanceof Sculpture
-        ? String(rig.turn)
-        : [rig.turn, rig.zoom, rig.sceneTurn].join('/')
-    this.camera.position.fromArray(portraitCamera)
-    this.camera.lookAt(...portraitAim(rig))
-    this.camera.zoom = this.uniformScale * portraitZoom(rig.zoom)
-    this.camera.fov = 21.9
-    this.camera.updateProjectionMatrix()
+        ? [rig.turn, c.height, c.distance, JSON.stringify(rig.stage)].join('/')
+        : [
+            rig.turn,
+            rig.zoom,
+            rig.sceneTurn,
+            JSON.stringify(rig.modelPose),
+            JSON.stringify(rig.aimPoint),
+            JSON.stringify(rig.stage),
+            rig.modelOriginal,
+            c.height,
+            c.distance,
+            c.focalLength,
+            c.tilt,
+            c.roll,
+          ].join('/')
+    frameCamera(this.camera, rig, 0, this.uniformScale)
+    extendPaper(this.paper, this.camera, this.common.paperExtension.value, this.common.paperSpread.value)
     this.exporting = false
     this.samples = 0
     cancelAnimationFrame(this.request)
@@ -421,6 +567,7 @@ export class Portrait {
   private draw = () => {
     this.liveRequest = 0
     if (this.stopped || this.exporting || this.suspended) return
+    this.bakeDeferred = false
     this.common.pixelCone.value = 2 / (this.preview.height * this.camera.projectionMatrix.elements[5])
     if (this.relight && (this.quality || this.relight instanceof Sculpture)) {
       this.relight.render(
@@ -441,13 +588,26 @@ export class Portrait {
     this.notify(this.quality ? 'ready' : 'live')
   }
 
+  // Transform handles share the portrait's camera and WebGL context. Hover
+  // changes only redraw the developed image, never the light transport.
+  setOverlay(scene?: T.Scene) {
+    this.overlay = scene
+    if (!this.liveRequest && this.displayUniforms.film.value && !this.suspended && !this.stopped)
+      this.drawPreview()
+  }
+
+  private drawPreview() {
+    this.renderer.render(this.post, this.camera)
+    if (this.overlay) this.renderer.render(this.overlay, this.camera)
+  }
+
   private display(exporting: boolean) {
     const u = this.displayUniforms
     u.film.value = exporting ? this.film.texture : this.preview.texture
     u.indirectPass.value = exporting ? this.film.textures[1] : this.preview.texture
     u.relit.value = !exporting && this.quality
     if (!exporting) {
-      this.renderer.render(this.post, this.camera)
+      this.drawPreview()
       return
     }
     // The guide exists for just one frame, after all samples have finished.
@@ -483,19 +643,89 @@ export class Portrait {
 
   // toBlob snapshots the canvas synchronously. Restore the editing image
   // in the same task so the finished path trace never flashes on screen.
-  capturePNG(pathTrace: boolean, done: BlobCallback) {
+  capturePNG(pathTrace: boolean, done: BlobCallback, output?: Output) {
     this.flushEdit()
     if (pathTrace && !this.exportReady) return done(null)
     if (!pathTrace) {
-      this.renderer.domElement.toBlob(done, 'image/png')
+      encodePNG(this.renderer.domElement, done, output)
       return
     }
     try {
       this.display(true)
-      this.renderer.domElement.toBlob(done, 'image/png')
+      encodePNG(this.renderer.domElement, done, output)
     } finally {
       this.display(false)
     }
+  }
+
+  thumbnail() {
+    this.flushEdit()
+    const canvas = this.renderer.domElement
+    const measure = (camera: T.Camera) =>
+      thumbnailCrop(subjectBounds(this.head, camera, canvas.width, canvas.height, 0))
+    const crop = measure(this.camera)
+    const read = (area: typeof crop) => {
+      const target = document.createElement('canvas')
+      target.width = 340
+      target.height = 300
+      const ctx = target.getContext('2d')!
+      ctx.imageSmoothingQuality = 'high'
+      ctx.drawImage(canvas, area.x, area.y, area.width, area.height, 0, 0, 340, 300)
+      return target.toDataURL('image/jpeg', 0.9)
+    }
+    if (
+      (crop.height * this.preview.height) / canvas.height >= 450 &&
+      crop.x >= 0 &&
+      crop.y >= 0 &&
+      crop.x + crop.width <= canvas.width &&
+      crop.y + crop.height <= canvas.height
+    ) {
+      if (!this.rig.monochrome) return read(crop)
+      return this.capturePreview({ ...this.rig, monochrome: 0 }, () => read(crop))
+    }
+
+    // When the model is tiny, off-centre or clipped, use a temporary lens.
+    // If it cuts into the subject, back up only for this thumbnail.
+    const geometry = this.head.geometry
+    if (!geometry.boundingSphere) geometry.computeBoundingSphere()
+    const bounds = geometry.boundingSphere!.clone().applyMatrix4(this.head.matrixWorld)
+    const centre = bounds.center
+    const settings = this.rig.camera ?? cameraDefaults
+    const distance =
+      this.camera.position.distanceTo(centre) <= bounds.radius + this.camera.near
+        ? Math.max(settings.distance, centre.z + 2 * bounds.radius + 0.1)
+        : settings.distance
+    const rig: Rig = {
+      ...this.rig,
+      monochrome: 0,
+      zoom: 100,
+      aimPoint: centre.toArray(),
+      camera: { ...settings, distance, tilt: 0 },
+    }
+    const camera = this.camera.clone()
+    frameCamera(camera, rig, 0, this.uniformScale)
+    camera.updateMatrixWorld()
+    const frame = measure(camera)
+    // Projected coordinates scale linearly about the optical centre.
+    const cx = canvas.width / 2,
+      cy = canvas.height / 2
+    const factor =
+      0.95 *
+      Math.min(
+        cx / (Math.abs(frame.x + frame.width / 2 - cx) + frame.width / 2),
+        cy / (Math.abs(frame.y + frame.height / 2 - cy) + frame.height / 2),
+      )
+    if (!Number.isFinite(factor) || factor <= 0)
+      return read({ x: 0, y: 0, width: canvas.width, height: canvas.height })
+    rig.zoom *= factor
+    return this.capturePreview(rig, () =>
+      read({
+        x: cx + (frame.x - cx) * factor,
+        y: cy + (frame.y - cy) * factor,
+        width: frame.width * factor,
+        height: frame.height * factor,
+      }),
+    )
   }
 
   // Capture a thumbnail in the requested colour mode. Restore the
@@ -527,7 +757,19 @@ export class Portrait {
     this.reportProgress = report
     this.samples = 0
     this.notify('rendering')
-    this.prepareTree()
+    // A clay export uses the same cavity and relief bands as the live cast.
+    // Do not change them part way through the 48 accumulated samples.
+    const pending = this.rig.modelOriginal ? undefined : pendingLighting(this.detail)
+    if (pending) {
+      if (this.waitingForBake === pending) return
+      this.waitingForBake = pending
+      const source = this.detail
+      void pending.then(() => {
+        if (this.waitingForBake !== pending) return
+        this.waitingForBake = undefined
+        if (this.exporting && this.detail === source && !this.stopped) this.prepareTree()
+      })
+    } else this.prepareTree()
   }
   cancelExport() {
     if (!this.exporting) return
@@ -535,6 +777,7 @@ export class Portrait {
     this.exporting = false
     this.samples = 0
     this.camera.clearViewOffset()
+    this.showBake()
     this.notify('ready')
   }
 
@@ -560,6 +803,7 @@ export class Portrait {
       else {
         this.camera.clearViewOffset()
         this.exporting = false
+        this.showBake()
         this.notify('ready')
       }
     })
@@ -570,6 +814,8 @@ export class Portrait {
     const film = fine ? this.film : this.preview
     const n = fine ? this.samples++ : 0
     for (const item of this.objects) item.mesh.material = fine ? item.fine : item.live
+    const original = fine ? this.originalFine : this.originalLive
+    if (this.rig.modelOriginal && original) this.head.material = original
     this.common.sampleIndex.value = n
     this.common.weight.value = 1 / (n + 1)
     // Diffuse bounce is smooth across nearby pixels. Accumulate it separately
@@ -627,6 +873,10 @@ export class Portrait {
     ])
       disposable.dispose()
     this.relight?.dispose()
+    this.david?.geometry.dispose()
+    this.david?.relight?.dispose()
+    this.david?.tree.dispose()
+    this.acceptReplacement()
     this.detail?.dispose()
     this.worker?.terminate()
     this.displayUniforms.displayLut.value?.dispose()

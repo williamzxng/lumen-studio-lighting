@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { baseHeight, plinthRadius } from '../lighting.ts'
+import { baseHeight, plinthRadius, type StageSettings } from './subject.ts'
 
 // Turned stone in millimetres, from the recessed foot up to the flat seat.
 // Pairs close to a corner keep the highlight confined to the eased edge.
@@ -30,6 +30,50 @@ const flutes = 16
 // Cluster samples at each arris to preserve a crisp land between the cuts.
 const fullSection = [0, 0.075, 0.114, 0.218, 0.35, 0.5, 0.65, 0.782, 0.886, 0.925]
 const compactSection = [0, 0.11, 0.3, 0.5, 0.7, 0.89]
+
+// The mesh is scaled to the requested overall height by placePodium. Compensate
+// inside the mesh so each moulding scales uniformly with the diameter instead.
+// Even the shortest stand needs some shaft between the foot and the crown.
+export function podiumTrim(stage: StageSettings) {
+  return Math.min(3.75, stage.diameter / (2 * plinthRadius) / (stage.height / baseHeight))
+}
+
+const footTop = foot[foot.length - 1][1] / 1000
+const crownBottom = crown[0][1] / 1000
+
+export class PedestalGeometry extends T.BufferGeometry {
+  private trim = 1
+  private original?: { heights: Float32Array; normals: Float32Array }
+
+  setTrim(trim: number) {
+    if (trim === this.trim) return
+    this.trim = trim
+    const p = this.getAttribute('position')
+    const n = this.getAttribute('normal')
+    // Always resize from the original profile, including after many slider moves.
+    const { heights, normals } = (this.original ??= {
+      heights: Float32Array.from({ length: p.count }, (_, i) => p.getY(i)),
+      normals: new Float32Array(n.array),
+    })
+    const shaftScale =
+      (baseHeight - (footTop + baseHeight - crownBottom) * trim) / (crownBottom - footTop)
+    const normal = new T.Vector3()
+    for (let i = 0; i < p.count; i++) {
+      // Recover the half-millimetre profile values at the joins and seat.
+      const y = Math.round(heights[i] * 2000) / 2000
+      if (y <= footTop) p.setY(i, y * trim)
+      else if (y >= crownBottom) p.setY(i, baseHeight - (baseHeight - y) * trim)
+      else p.setY(i, footTop * trim + (y - footTop) * shaftScale)
+      normal.fromArray(normals, i * 3)
+      if (trim !== 1) {
+        normal.y /= y <= footTop || y >= crownBottom ? trim : shaftScale
+        normal.normalize()
+      }
+      n.setXYZ(i, normal.x, normal.y, normal.z)
+    }
+    p.needsUpdate = n.needsUpdate = true
+  }
+}
 
 export function pedestalGeometry(view: 'studio' | 'monitor' = 'studio') {
   // The 256 × 150 camera display always uses a lighter mesh. The editor
@@ -109,7 +153,7 @@ export function pedestalGeometry(view: 'studio' | 'monitor' = 'studio') {
       .normalize()
       .toArray(normals, i * 3)
   }
-  const geometry = new T.BufferGeometry()
+  const geometry = new PedestalGeometry()
   geometry.setAttribute('position', new T.Float32BufferAttribute(position, 3))
   geometry.setAttribute('normal', new T.BufferAttribute(normals, 3))
   geometry.setIndex(indices)

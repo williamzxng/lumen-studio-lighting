@@ -66,7 +66,8 @@ export function surround() {
     [-1, -1],
   ]
   const steps = 24,
-    rows = 42
+    top = 41,
+    rows = top + 9
   const columns = corners.length * (steps + 1)
   for (let i = 0; i < columns; i++) {
     const side = Math.floor(i / (steps + 1)),
@@ -75,9 +76,12 @@ export function surround() {
     const dx = Math.sin(t),
       dz = -Math.cos(t)
     for (let j = 0; j < rows; j++) {
-      const a = Math.PI * 0.5 * Math.min(1, j / 40)
+      // Roll the paper over the top as well. Ultra-wide shots can see
+      // straight up, especially when tilting the camera from the floor.
+      const upper = j >= top
+      const a = Math.PI * 0.5 * (upper ? 1 + (j - top) / (rows - top - 1) : j / 40)
       const r = 0.7 * Math.sin(a),
-        y = j === rows - 1 ? 7 : 0.7 * (1 - Math.cos(a))
+        y = (upper ? 6.3 : 0.7) - 0.7 * Math.cos(a)
       positions.push(1.85 * x + r * dx, y, 1.85 * z + r * dz)
       normals.push(-dx * Math.sin(a), Math.cos(a), -dz * Math.sin(a))
       if (!j) continue
@@ -88,6 +92,8 @@ export function surround() {
   }
   const stride = rows * (steps + 1)
   indices.push(0, 2 * stride, stride, 0, 3 * stride, 2 * stride)
+  const lid = rows - 1
+  indices.push(lid, lid + stride, lid + 2 * stride, lid, lid + 2 * stride, lid + 3 * stride)
   const g = new T.BufferGeometry()
   g.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
   g.setAttribute('normal', new T.Float32BufferAttribute(normals, 3))
@@ -102,4 +108,53 @@ export function release(o: T.Object3D) {
       for (const m of [child.material].flat()) m.dispose()
     }
   })
+}
+
+// Move the walls apart without stretching the 70 cm fillets. A long
+// dolly can then extend just the near side, leaving the far wall fixed.
+// Both cameras own a mesh and always start from its original positions.
+const paperShapes = new WeakMap<
+  T.BufferGeometry,
+  { base: Float32Array; offset: T.Vector3; margin: number }
+>()
+export function extendPaper(mesh: T.Mesh, camera: T.PerspectiveCamera, offset: T.Vector3, spread = 1) {
+  const g = mesh.geometry
+  const point = camera.position
+  const distance = Math.hypot(point.x, point.z)
+  const margin = 2.55 * Math.max(0, spread - 1)
+  // At low camera heights, leave 10 cm of clearance to the curved floor
+  // as well as the upright wall. Otherwise a 25 cm-high lens can sit
+  // outside the cove when pulled all the way back.
+  const low = Math.max(0, 0.7 - point.y)
+  const reach = low ? 1.85 + Math.sqrt(Math.max(0, 0.6 ** 2 - low * low)) : 2.45
+  const extra = Math.max(0, distance - (reach + margin))
+  if (extra) {
+    offset.copy(point).setY(0).applyAxisAngle(T.Object3D.DEFAULT_UP, -mesh.rotation.y)
+    offset.multiplyScalar(extra / distance).setY(extra * 2)
+  } else offset.set(0, 0, 0)
+  if (!extra && !margin && !paperShapes.has(g)) return
+  const positions = g.getAttribute('position')
+  let shape = paperShapes.get(g)
+  if (!shape) {
+    shape = { base: new Float32Array(positions.array), offset: new T.Vector3(), margin: 0 }
+    paperShapes.set(g, shape)
+  }
+  if (margin === shape.margin && offset.equals(shape.offset)) return
+  shape.offset.copy(offset)
+  shape.margin = margin
+  const { base } = shape
+  for (let i = 0; i < positions.count; i++) {
+    const x = base[3 * i],
+      y = base[3 * i + 1],
+      z = base[3 * i + 2]
+    positions.setXYZ(
+      i,
+      x + Math.sign(x) * margin + (x * offset.x > 0 ? offset.x : 0),
+      y > 6 ? y + offset.y : y,
+      z + Math.sign(z) * margin + (z * offset.z > 0 ? offset.z : 0),
+    )
+  }
+  positions.needsUpdate = true
+  if (g.boundingBox) g.computeBoundingBox()
+  g.computeBoundingSphere()
 }

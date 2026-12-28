@@ -1,3 +1,5 @@
+import { pendingLighting } from './prepareLighting'
+import { tr, lightName } from '../i18n'
 import * as T from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { beginScrub } from '../continuousDrag'
@@ -9,14 +11,18 @@ import {
   position,
   target,
   cameraPosition,
+  cameraDefaults,
+  exposureEV,
   portraitCamera,
   dimensions,
   wrap,
   localEdit,
+  spacingGain,
   type Lamp,
   type Rig,
 } from '../lighting'
 import { StudioView } from './studioView'
+import { placeSubject, placePodium } from './frameCamera'
 import { cyclorama, loadHead, pedestalGeometry, release } from './model'
 import { displayTransform } from './colour'
 import { setLighting } from './emitters'
@@ -43,6 +49,7 @@ type Handlers = {
   toggle?: (id: string) => void
   move: (id: string, patch: Partial<Lamp>, pointer?: boolean) => void
   camera?: (angle: number) => void
+  selectCamera?: () => void
   basis?: HTMLElement
   leaveTop?: () => void
   release: () => void
@@ -94,9 +101,12 @@ function makePin() {
   wrap.className = 'pin'
   const name = document.createElement('button')
   name.className = 'pin-name'
+  const text = document.createElement('span')
+  text.dir = 'auto'
+  name.append(text)
   const up = document.createElement('button')
   up.className = 'pin-height'
-  up.title = 'Drag up or down to change height'
+
   up.innerHTML =
     '<svg width="15" height="16" viewBox="0 0 16 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v14M4 6l4-4 4 4M4 12l4 4 4-4"/></svg>'
   function action(kind: string, path: string) {
@@ -134,7 +144,10 @@ export class Studio {
   private feed = new CameraFeed(this.lighting)
   private photo = photoCamera(this.feed.target.texture)
   private head?: ReturnType<typeof studioSubject>
-  private headTurn = 0
+  editingModel = false
+  private subjectRig?: Rig
+  private david?: T.BufferGeometry
+  private custom?: T.BufferGeometry
   private current: Lamp[] = []
   private spill: T.SpotLight[] = []
   private selected = ''
@@ -159,7 +172,12 @@ export class Studio {
     return this.view.top
   }
   private stage = new T.Group()
+  private cove: T.Mesh
+  private podium: T.Mesh
+  private podiumShadow: T.Mesh
   private cameraDrag?: {
+    start: T.Vector2
+    moved: boolean
     pointer: number
     plane: T.Plane
     offset: T.Vector3
@@ -206,10 +224,10 @@ export class Studio {
     this.reflections = studioReflections(r)
     this.scene.environment = this.reflections.texture
     this.scene.environmentIntensity = 0.95
-    const floor = new T.Mesh(new T.PlaneGeometry(28, 28), stageMaterial(this.lighting))
+    const floor = new T.Mesh(new T.PlaneGeometry(52, 52), stageMaterial(this.lighting))
     floor.rotation.x = -Math.PI / 2
     floor.receiveShadow = true
-    const cove = new T.Mesh(cyclorama(), stageMaterial(this.lighting, true))
+    const cove = (this.cove = new T.Mesh(cyclorama(), stageMaterial(this.lighting, true)))
     // The first two triangles are the portrait floor. Keep just the
     // curved return and wall, joining a full floor at the tangent.
     cove.geometry.setDrawRange(6, Infinity)
@@ -222,11 +240,11 @@ export class Studio {
       this.spill.push(spot)
       this.scene.add(spot, spot.target)
     }
-    const plinth = new T.Mesh(pedestalGeometry(), pedestalMaterial(this.lighting))
+    const plinth = (this.podium = new T.Mesh(pedestalGeometry(), pedestalMaterial(this.lighting)))
     plinth.name = 'Stone pedestal'
     this.stage.add(plinth)
     plinth.castShadow = plinth.receiveShadow = true
-    contact(this.scene, 0.59, 0.86)
+    this.podiumShadow = contact(this.scene, 0.59, 0.86)
     const overhead = new T.DirectionalLight(0xfff3e3, 1.06)
     overhead.position.set(-2.5, 6, 1.5)
     overhead.castShadow = true
@@ -287,20 +305,45 @@ export class Studio {
         return
       }
       this.lighting.displayLut.value = lut
-      this.head = studioSubject(g, this.lighting)
-      this.feed.mount(g)
+      this.david = g
+      this.head = studioSubject(this.custom ?? g, this.lighting)
+      this.feed.mount(this.custom ?? g)
       this.renderer.shadowMap.needsUpdate = true
-      this.head.rotation.y = this.headTurn
+      if (this.subjectRig) placeSubject(this.head, this.subjectRig)
       this.head.castShadow = this.head.receiveShadow = true
       this.scene.add(this.head)
       this.draw()
     })
   }
 
+  setSubject(geometry?: T.BufferGeometry) {
+    this.custom = geometry
+    if (geometry)
+      pendingLighting(geometry)?.then((ready) => {
+        if (!ready || this.stopped || this.custom !== geometry) return
+        this.feed.restore()
+        this.draw()
+      })
+    const next = geometry ?? this.david
+    if (!this.head || !next) return
+    this.head.mount(next)
+    this.feed.mount(next)
+    this.subject = undefined
+    this.renderer.shadowMap.needsUpdate = true
+    this.draw()
+  }
+
   home = (top = false, restore = false) => {
     this.endOrbit?.()
     this.view.go(top, !this.reducedMotion.matches, restore && !top && this.top)
     this.draw()
+  }
+
+  private fitObjects = () => {
+    const objects: T.Object3D[] = [this.photo, ...this.lamps.map((lamp) => lamp.group)]
+    if (this.podium.visible) objects.push(this.podium)
+    if (this.head) objects.push(this.head)
+    return objects
   }
 
   private orbit(dx: number, dy: number) {
@@ -376,6 +419,11 @@ export class Studio {
     mix = rig.lights,
     setup?: Lamp[],
   ) {
+    const settings = rig.camera ?? cameraDefaults
+    const spread = Math.max(1, rig.stage?.scale ?? 1)
+    this.cove.position.z = -2.55 * (spread - 1)
+    this.cove.scale.x = spread
+    this.view.frameTripod(settings.distance, Math.max(0, ...rig.lights.map((l) => l.distance)))
     if (setup && this.view.frameSetup(setup)) {
       this.subject = undefined
       this.previousLabels = undefined
@@ -390,23 +438,39 @@ export class Studio {
       this.renderer.shadowMap.needsUpdate = true
     }
     const cameraAngle = rad(rig.cameraAngle ?? 0)
-    if (this.photo.rotation.y !== cameraAngle) {
-      this.photo.position.fromArray(cameraPosition(rig.cameraAngle)).setY(0)
+    if (
+      this.photo.rotation.y !== cameraAngle ||
+      this.subjectRig?.stage?.scale !== rig.stage?.scale ||
+      this.photo.body.position.y !== settings.height ||
+      this.track.scale.x !== settings.distance / portraitCamera[2]
+    ) {
+      this.photo.position.fromArray(cameraPosition(rig.cameraAngle, settings)).setY(0)
+      this.photo.fit(settings.height, 1)
+      this.track.scale.setScalar(settings.distance / portraitCamera[2])
       this.photo.rotation.y = cameraAngle
       this.renderer.shadowMap.needsUpdate = true
     }
     // Reuse the same stand and head through all property edits, including size.
     const amount = Number(rig.monochrome ?? 0)
     const modeChanged = this.lighting.monochrome.value !== amount
-    this.lighting.exposure.value = rig.exposure
+    this.lighting.exposure.value = exposureEV(rig)
     this.lighting.monochrome.value = amount
     this.lighting.emptySet.value = rig.lights.length === 0
+    placePodium(this.podium, rig)
+    this.podiumShadow.visible = this.podium.visible
+    this.podiumShadow.scale.setScalar(this.podium.scale.x)
     setLighting(this.lighting, rig)
+    this.head?.finish(!!rig.modelOriginal)
     // Swivel just the camera head. The legs stay planted on the rail.
     const aim = this.feed.update(rig)
     this.photo.body.quaternion.copy(this.photo.quaternion).invert().multiply(aim)
+    const poseChanged =
+      this.subjectRig?.turn !== rig.turn ||
+      this.subjectRig.stage !== rig.stage ||
+      this.subjectRig.modelPose !== rig.modelPose ||
+      (rig.modelPose && this.subjectRig.sceneTurn !== rig.sceneTurn)
     if (
-      this.headTurn !== rad(rig.turn) ||
+      poseChanged ||
       this.current.length !== rig.lights.length ||
       this.current.some((l, i) => {
         const next = rig.lights[i]
@@ -417,12 +481,14 @@ export class Studio {
           l.distance !== next.distance ||
           l.aim !== next.aim ||
           l.aimTurn !== next.aimTurn ||
+          l.roll !== next.roll ||
+          l.aimPoint !== next.aimPoint ||
           l.size !== next.size
         )
       })
     )
       this.renderer.shadowMap.needsUpdate = true
-    if (this.headTurn !== rad(rig.turn)) this.subject = undefined
+    if (poseChanged) this.subject = undefined
     if (
       this.current.length !== rig.lights.length ||
       this.current.some((l, i) => l.id !== rig.lights[i].id)
@@ -431,8 +497,8 @@ export class Studio {
       this.displayed = undefined
       cancelAnimationFrame(this.settle)
     }
-    this.headTurn = rad(rig.turn)
-    if (this.head) this.head.rotation.y = this.headTurn
+    this.subjectRig = rig
+    if (this.head) placeSubject(this.head, rig)
     if (this.labelGrip && !this.drag) {
       // Compare with the drop pose, since the last edit may arrive after up.
       const old = this.labelGrip.lamp
@@ -471,7 +537,9 @@ export class Studio {
       this.lamps[i].update(rig.monochrome ? { ...l, color: colour } : l, active)
       spill.position.fromArray(position(l))
       spill.target.position.fromArray(target(l))
-      spill.intensity = l.on && !passive(l.type) ? l.power * (l.aim === 'Backdrop' ? 0.24 : 0.065) : 0
+      spill.distance = 6 * spread
+      spill.intensity =
+        l.on && !passive(l.type) ? l.power * spacingGain(l) * (l.aim === 'Backdrop' ? 0.24 : 0.065) : 0
       spill.color.set(colour)
       spill.angle = l.type === 'Fresnel' ? rad(l.beam / 2) : 1.18
       spill.penumbra = 0.93
@@ -484,26 +552,35 @@ export class Studio {
       pin.classList.toggle('selected', active)
       pin.classList.toggle('off', !l.on)
       pin.classList.toggle('modifier', passive(l.type))
+      const label = lightName(l.name)
+      handle.disabled = !!l.locked
+      pin.classList.toggle('locked', !!l.locked)
+      handle.title = l.locked ? tr('Position locked') : tr('Drag up or down to change height')
       const action = lesson
-        ? 'Step ' + (i + 1) + ' of ' + this.current.length
+        ? tr('Step {0} of {1}', i + 1, this.current.length)
         : active
-          ? 'Click to hide controls'
-          : 'Click to select'
+          ? tr('Click to hide controls')
+          : tr('Click to select')
       const state =
-        l.type + (l.on ? '' : solo && !passive(l.type) ? ' · Muted' : ' · Off') + ' · ' + action
-      if (name.dataset.state !== state) {
+        (l.locked ? tr('Position locked') + ' · ' : '') +
+        tr(l.type) +
+        (l.on ? '' : ' · ' + tr(solo && !passive(l.type) ? 'Muted' : 'Off')) +
+        ' · ' +
+        action
+      if (name.dataset.state !== state || name.textContent !== label) {
         name.dataset.state = state
-        name.title = state + ' · Drag to move or use the arrow keys'
+        name.title =
+          label + ' · ' + state + (l.locked ? '' : ' · ' + tr('Drag to move or use the arrow keys'))
         name.setAttribute('aria-description', state)
+        name.firstElementChild!.textContent = label
       }
-      if (name.textContent !== l.name) name.textContent = l.name
       if (lesson) name.dataset.step = String(i + 1)
       else delete name.dataset.step
       if (lesson && active) name.setAttribute('aria-current', 'step')
       else name.removeAttribute('aria-current')
       name.setAttribute(
         'aria-label',
-        lesson ? 'Step ' + (i + 1) + ', ' + l.name : 'Select ' + l.name + ' in studio',
+        lesson ? tr('Step {0}, {1}', i + 1, label) : tr('Select {0} in studio', label),
       )
       name.setAttribute('aria-pressed', String(active))
       tools.inert = !active
@@ -515,12 +592,13 @@ export class Studio {
       if (active && !lesson) {
         const on = mix[i]?.on ?? l.on
         power.setAttribute('aria-checked', String(on))
-        power.setAttribute('aria-label', l.name + ' power in studio')
-        power.title = (on ? 'Turn off ' : 'Turn on ') + l.name + (solo ? ' and return to the mix' : '')
-        isolate.title = solo === l.id ? 'Show all lights' : 'Isolate ' + l.name
-        isolate.setAttribute('aria-label', isolate.title + ' in studio')
+        power.setAttribute('aria-label', tr('{0} power in studio', label))
+        power.title =
+          tr(on ? 'Turn off {0}' : 'Turn on {0}', label) + (solo ? tr(' and return to the mix') : '')
+        isolate.title = solo === l.id ? tr('Show all lights') : tr('Isolate {0}', label)
+        isolate.setAttribute('aria-label', tr('{0} in studio', isolate.title))
       }
-      handle.setAttribute('aria-label', 'Adjust ' + l.name + ' height')
+      handle.setAttribute('aria-label', tr('Adjust {0} height', label))
       pin.style.setProperty('--tint', colour)
       if (!pin.parentElement) this.markers.append(pin)
     }
@@ -550,6 +628,9 @@ export class Studio {
       this.subject = undefined
       if (this.view.moving) this.draw()
     }
+    // Fit once per visible frame after the fixtures and viewport have updated.
+    // A hidden mobile studio picks up the latest spacing when it reopens.
+    this.view.fitSpacing(this.subjectRig?.stage?.scale ?? 1, this.fitObjects)
     const i = this.current.findIndex((l) => l.id === this.selected)
     const selected = this.lamps[i],
       l = this.current[i]
@@ -572,6 +653,7 @@ export class Studio {
         distance = selected.aim.distanceTo(origin)
       beam.position.copy(origin)
       beam.lookAt(selected.aim)
+      if (l.roll) beam.rotateZ(-rad(l.roll))
       beam.scale.z = distance
       u.tint.value.set(l.color).convertLinearToSRGB()
       u.energy.value =
@@ -586,16 +668,17 @@ export class Studio {
     const measurement =
       dragging && l
         ? lifting
-          ? l.height.toFixed(2) + ' m high'
+          ? tr('{0} m high', l.height.toFixed(2))
           : Math.round(localEdit(l, l.aimTurn).azimuth!) + '°  ·  ' + l.distance.toFixed(2) + ' m'
         : ''
     this.feed.render(this.renderer)
     this.renderer.render(this.scene, this.camera)
+    if (this.editingModel) return
     if (this.head && !this.subject) this.subject = subjectBounds(this.head, this.camera, width, height)
     // A low backdrop light often sits directly behind a large softbox.
     // In perspective, point to the visible lower stand beneath it.
     const onStand = (j: number) => !this.top && this.current[j].aim === 'Backdrop'
-    const monitor = this.photo.position.clone().setY(portraitCamera[1]).project(this.camera)
+    const monitor = this.photo.position.clone().setY(this.photo.body.position.y).project(this.camera)
     const hardware = [{ x: (monitor.x * 0.5 + 0.5) * width, y: (0.5 - monitor.y * 0.5) * height }]
     const anchors = this.lamps.map(({ anchor, foot }, index) => {
       if (onStand(index)) {
@@ -704,18 +787,21 @@ export class Studio {
       // cannot change the portrait while the inspector is out of view.
       const off = l && !this.lesson && !l.on
       const zero = l && !this.lesson && l.on && l.type !== 'Black flag' && !l.power
-      const click = this.coarse.matches ? 'Tap' : 'Click'
-      const floor = this.top ? 'Drag floor for 3D' : 'Drag floor to orbit'
-      let text =
-        this.current.length && width >= 415 ? click + ' a name for controls  ·  ' + floor : floor
+      const click = tr(this.coarse.matches ? 'Tap a name for controls' : 'Click a name for controls')
+      const floor = tr(this.top ? 'Drag floor for 3D' : 'Drag floor to orbit')
+      let text = this.current.length && width >= 415 ? click + '  ·  ' + floor : floor
       if (this.lesson) text = ''
-      if (off) text = l.name + ' is off'
+      if (off) text = tr('{0} is off', lightName(l.name))
       if (zero)
-        text = l.name + ' is at 0%  ·  Raise ' + (l.type === 'Reflector' ? 'Reflectivity' : 'Power')
+        text = tr(
+          '{0} is at 0%  ·  Raise {1}',
+          lightName(l.name),
+          tr(l.type === 'Reflector' ? 'Reflectivity' : 'Power'),
+        )
       if (dragging) text = this.readout ? '' : measurement
-      if (this.baseHover) text = 'Drag the stand to move the light along the floor'
-      if (this.cameraHover) text = 'Drag the camera around David to reframe the portrait'
-      if (this.cameraDrag) text = 'Camera angle · ' + Math.round(this.cameraDrag.angle) + '°'
+      if (this.baseHover) text = tr('Drag the stand to move the light along the floor')
+      if (this.cameraHover) text = tr('Click for camera controls or drag to rotate.')
+      if (this.cameraDrag) text = tr('Camera angle') + ' · ' + Math.round(this.cameraDrag.angle) + '°'
       hint.classList.toggle('inactive', !dragging && !!(off || zero))
       if (hint.textContent !== text) hint.textContent = text
       hint.classList.toggle(
@@ -853,7 +939,9 @@ export class Studio {
     drag.last.copy(p)
     if (Math.hypot(p.x, p.z) < 0.08) return
     const target = T.MathUtils.radToDeg(Math.atan2(p.x, p.z))
-    const limit = T.MathUtils.radToDeg(travel / 0.8)
+    // Travel along a short orbit covers more degrees per pixel. Keep
+    // the usual guard against flips when the pointer crosses the centre.
+    const limit = T.MathUtils.radToDeg(travel / Math.min(0.8, this.photo.position.length()))
     const angle = wrap(drag.angle + clamp(wrap(target - drag.angle), -limit, limit))
     if (Math.abs(wrap(angle - drag.angle)) < 0.01) return
     drag.angle = angle
@@ -883,13 +971,20 @@ export class Studio {
     const sign = e.key === 'ArrowUp' || e.key === 'ArrowRight' ? 1 : -1
     const height = !!button.closest('.pin-height') || e.shiftKey
     this.handlers.select(l.id)
+    if (l.locked) return
     this.handlers.move(
       l.id,
       height
         ? lift(l.height + sign * 0.02)
         : e.key === 'ArrowLeft' || e.key === 'ArrowRight'
           ? { azimuth: wrap(l.azimuth + sign) }
-          : { distance: clamp(Math.round(l.distance * 100 - sign * 2) / 100, 0.45, 1.84) },
+          : {
+              distance: clamp(
+                Math.round(l.distance * 100 - sign * 2) / (100 * (l.stage?.scale ?? 1)),
+                0.45,
+                1.84,
+              ),
+            },
     )
   }
 
@@ -906,7 +1001,7 @@ export class Studio {
     const el = e.target as HTMLElement
     if (el.closest('.pin-action')) return
     const grabbed = el.closest<HTMLElement>('.pin')
-    const hit = grabbed ? undefined : this.pick(e)
+    const hit = grabbed || this.editingModel ? undefined : this.pick(e)
     this.unhover()
     if (!grabbed && !hit?.lamp && this.selected) this.handlers.dismiss?.()
     if (hit?.camera && this.handlers.camera) {
@@ -917,6 +1012,8 @@ export class Studio {
       this.canvas.style.cursor = 'grabbing'
       this.cameraDrag = {
         pointer: e.pointerId,
+        start: new T.Vector2(e.clientX, e.clientY),
+        moved: false,
         plane: new T.Plane(new T.Vector3(0, 1, 0), -hit.camera.y),
         offset: this.photo.position.clone().sub(hit.camera),
         last: this.photo.position.clone(),
@@ -998,6 +1095,9 @@ export class Studio {
     if (this.endOrbit) return
     if (this.cameraDrag?.pointer === e.pointerId) {
       e.stopImmediatePropagation()
+      const drag = this.cameraDrag
+      if (!drag.moved && Math.hypot(e.clientX - drag.start.x, e.clientY - drag.start.y) < 4) return
+      drag.moved = true
       this.dragCamera(e)
       return
     }
@@ -1014,7 +1114,7 @@ export class Studio {
     const d = this.drag
     if (!d) {
       if (!e.buttons) {
-        const hit = this.pick(e)
+        const hit = this.editingModel ? undefined : this.pick(e)
         const hover = !!hit?.camera
         const base = hit?.base ? hit.lamp : undefined
         if (this.cameraHover !== hover || this.baseHover !== base) {
@@ -1035,6 +1135,7 @@ export class Studio {
         return
       d.click = false
     }
+    if (d.motion.lamp.locked) return
     const wasLifting = d.motion.lifting
     const patch = dragLight(d.motion, e)
     if (wasLifting !== d.motion.lifting) {
@@ -1046,8 +1147,10 @@ export class Studio {
   private up = (e: PointerEvent) => {
     if (this.topTouch?.pointer === e.pointerId) this.topTouch = undefined
     if (this.cameraDrag?.pointer === e.pointerId) {
+      const select = !this.cameraDrag.moved && e.type === 'pointerup' && !this.lesson
       this.cameraDrag = undefined
       this.controls.enabled = true
+      if (select) this.handlers.selectCamera?.()
       this.canvas.style.cursor = 'grab'
       this.handlers.release()
       this.draw()
@@ -1086,6 +1189,8 @@ export class Studio {
     this.markers.removeEventListener('pointerdown', this.down, true)
     this.markers.removeEventListener('click', this.pinClick)
     this.markers.removeEventListener('keydown', this.nudge)
+    this.head?.finish(false)
+    if (this.custom) this.david?.dispose()
     release(this.scene)
     this.scene.traverse((o) => {
       if (o instanceof T.Light) o.dispose()

@@ -5,10 +5,10 @@ import { covers, overlaps, toolbarEdge, type Label, type Bounds } from './marker
 
 const innerRadius = 0.45
 
-export function moveOnFloor(x: number, z: number) {
+export function moveOnFloor(x: number, z: number, spacing = 1) {
   return {
     azimuth: (Math.atan2(x, z) * 180) / Math.PI,
-    distance: clamp(Math.hypot(x, z), innerRadius, 1.84),
+    distance: clamp(Math.hypot(x, z), innerRadius * spacing, 1.84 * spacing),
   }
 }
 export function lift(y: number) {
@@ -77,23 +77,25 @@ export type LightDrag = ReturnType<typeof beginLightDrag>
 // pointer directly. At the centre we use the perpendicular to the entry
 // direction, choosing the closer side once to keep small reversals steady.
 function floorDrag(d: LightDrag, point: Vector3) {
-  const floor = moveOnFloor(point.x, point.z)
+  const spacing = d.lamp.stage?.scale ?? 1
+  const inner = innerRadius * spacing
+  const floor = moveOnFloor(point.x, point.z, spacing)
   const dx = point.x - d.hit.x,
     dz = point.z - d.hit.z
   const radius = Math.hypot(point.x, point.z)
-  if (radius < innerRadius) {
+  if (radius < inner) {
     if (d.guide === undefined) {
       const across = (Math.atan2(dx, dz) * 180) / Math.PI + 90
       const diff = Math.abs(wrap(across - d.lamp.azimuth))
       const reverse = Math.abs(diff - 90) < 1e-6 ? Math.abs(wrap(across)) > 90 : diff > 90
       d.guide = wrap(across + (reverse ? 180 : 0))
     }
-    floor.azimuth = wrap(d.guide + (wrap(floor.azimuth - d.guide) * radius) / innerRadius)
+    floor.azimuth = wrap(d.guide + (wrap(floor.azimuth - d.guide) * radius) / inner)
   } else d.guide = undefined
 
   // Turning back sharply inside the arc can cross atan2's seam. Limit the
   // turn to the actual distance travelled, with no queued motion on release.
-  const limit = (180 * Math.hypot(dx, dz)) / innerRadius
+  const limit = (180 * Math.hypot(dx, dz)) / inner
   const turn = wrap(floor.azimuth - d.lamp.azimuth)
   if (Math.abs(turn) > limit) floor.azimuth = wrap(d.lamp.azimuth + Math.sign(turn) * limit)
   d.hit.copy(point)
@@ -155,7 +157,10 @@ export function dragLight(d: LightDrag, pointer: Pointer) {
   }
   d.changed = true
   d.lamp = next
-  return { azimuth: next.azimuth, distance: next.distance, height: next.height }
+  // Pointer hits and the next drag start are in metres. Only convert
+  // the patch sent to the editor back to the setup's base distance.
+  const distance = clamp(next.distance / (next.stage?.scale ?? 1), innerRadius, 1.84)
+  return { azimuth: next.azimuth, distance, height: next.height }
 }
 
 // Keep the name reachable when the pointer moves beyond the fixture's

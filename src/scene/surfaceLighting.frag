@@ -77,7 +77,7 @@ void main(){
   if(texelFetch(visibleGrid,texel,0).x<.5){gl_FragColor=vec4(0.);return;}
   vec4 pos=texelFetch(positionGrid,texel,0);
   vec4 normal=texelFetch(normalGrid,texel,0);
-  vec3 p=transpose(inverseTurn)*pos.xyz;
+  vec3 p=(transpose(inverseTurn)*pos.xyz)*modelScale+modelOrigin;
   vec3 n=transpose(inverseTurn)*normal.xyz;
   vec3 view=normalize(cameraPosition-p);
   Emitter light=lamps[sourceIndex];
@@ -115,7 +115,7 @@ void main(){
   vec2 aperture=vec2(dot(n,light.side),dot(n,light.up));
   float reach=.5*(abs(aperture.x)+abs(aperture.y));
   if(dot(n,center)+reach<=0. || dot(view,n)<-.12){
-    gl_FragColor=vec4(bounce,0.,0.,1.);return;
+    gl_FragColor=vec4(bounce,0.,0.,bounce);return;
   }
   vec3 start=pos.xyz+normal.xyz*.00072;
   float nv=max(.015,dot(n,view));
@@ -124,6 +124,9 @@ void main(){
   float gv=sqrt(alpha2+(1.-alpha2)*nv*nv);
   float smoothNL=.132*length(aperture);
   vec2 energy=vec2(0.);
+  #ifdef MATERIAL_VISIBILITY
+    float available=0.,visible=0.;
+  #endif
   bool strip=high>wide*2.25;
   float coneRadius=(light.shape>.5?.292:.352)*sqrt(wide*high);
   if(strip)coneRadius=.5*sqrt(wide*high*.25);
@@ -152,12 +155,23 @@ void main(){
     vec4 lengthT=dd*rd;
     vec4 slope=coneRadius*rd;
     vec4 limit=lengthT*step(vec4(.000001),irradiance);
-    vec4 vis=groupVisibility(start,inverseTurn*a,inverseTurn*b,inverseTurn*c,inverseTurn*d,limit,slope);
+    vec4 vis=groupVisibility(start,inverseTurn*a,inverseTurn*b,inverseTurn*c,inverseTurn*d,limit/modelScale,slope);
+    #ifdef IMPORT_FIELD
+      // Unpaired walls and layers thinner than a voxel can touch zero
+      // distance without going negative. In a recess, a grazing cone is
+      // more likely to hit that thin wall than to reach the diffuser.
+      float guard=1.-smoothstep(.12,.62,pos.w);
+      vis*=mix(vec4(1.),smoothstep(vec4(.42),vec4(.94),vis),guard);
+    #endif
     if(a.y<0.)vis.x*=baseShadow(p+n*.00072,a,lengthT.x,slope.x);
     if(b.y<0.)vis.y*=baseShadow(p+n*.00072,b,lengthT.y,slope.y);
     if(c.y<0.)vis.z*=baseShadow(p+n*.00072,c,lengthT.z,slope.z);
     if(d.y<0.)vis.w*=baseShadow(p+n*.00072,d,lengthT.w,slope.w);
     vec4 base=irradiance*vis;
+    #ifdef MATERIAL_VISIBILITY
+      available+=dot(irradiance,vec4(1.));
+      visible+=dot(base,vec4(1.));
+    #endif
     vec3 ha=normalize(view+a),hb=normalize(view+b),hc=normalize(view+c),hd=normalize(view+d);
     vec4 nh=max(vec4(0.),vec4(dot(n,ha),dot(n,hb),dot(n,hc),dot(n,hd)));
     vec4 denom=nh*nh*(alpha2-1.)+1.;
@@ -171,5 +185,12 @@ void main(){
 
   energy*=boardsVisibility/float(patches);
   energy.x+=bounce*(.35+.65*boardsVisibility);
-  gl_FragColor=vec4(energy,0.,1.);
+  #ifdef MATERIAL_VISIBILITY
+    // Keep visibility and diffuse return independent of the surface finish.
+    // Metallic highlights and normal maps are evaluated at the actual pixel.
+    float visibility=available>1.e-7?visible/available:0.;
+    gl_FragColor=vec4(energy,visibility*boardsVisibility,bounce*(.35+.65*boardsVisibility));
+  #else
+    gl_FragColor=vec4(energy,0.,1.);
+  #endif
 }

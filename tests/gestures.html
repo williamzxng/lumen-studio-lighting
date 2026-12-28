@@ -2,6 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <link rel="icon" href="../lumen.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Gesture checks · Lumen</title>
     <style>
@@ -705,7 +706,7 @@
           ].join('/')
         }
         const metrics = titleMetrics()
-        const cards = [...byLabel('Lighting presets').querySelectorAll('button')]
+        const cards = [...byLabel('Lighting presets').querySelectorAll('button:not([data-saved])')]
         equal(cards.length, 41, 'Preset count')
         for (const [i, card] of [...cards.slice(1), cards[0]].entries()) {
           if (i === 20) byLabel('Monochrome').click()
@@ -813,6 +814,61 @@
         await until(() => app().querySelectorAll('.pin').length === 3, 'Three point restored')
         return 'Empty rig, compact menu, add, reset and undo'
       })
+      check('Export menu and light names', async () => {
+        assert(!find('.studio-area [aria-label="Camera controls"]'), 'Extra camera shortcut')
+        byLabel('Export').click()
+        await until(() => find('dialog[open][aria-label="Export"]'), 'Missing export menu')
+        const text = get('dialog').textContent
+        for (const action of ['Blender lights (.usda)', 'Export PNG', 'Export camera JSON'])
+          assert(text.includes(action), 'Missing ' + action)
+        get('dialog [aria-label="Close"]').click()
+        await until(() => !find('dialog'), 'Export still open')
+        const rename = async (before, after) => {
+          byLabel('Choose light, ' + before).click()
+          const tab = () => get('.lamp-list [aria-pressed="true"] .lamp-name')
+          await until(() => tab().textContent === before, 'Wrong light selected')
+          tab().click()
+          await afterPaint()
+          assert(!find('dialog'), 'Selecting a light opened a dialog')
+          byLabel('Edit light').click()
+          await until(() => find('dialog[open] .light-roles'), 'Role picker missing')
+          const roles = app().querySelectorAll('.light-roles button')
+          const role = [...roles].find((button) => button.textContent === after)
+          assert(role, 'Missing role ' + after)
+          role.click()
+          await until(() => !find('dialog') && tab().textContent === after, 'Rename failed')
+        }
+        await rename('Key', 'Backdrop')
+        await rename('Fill', 'Key')
+        byLabel('Learn').click()
+        await until(() => find('.lesson-head strong'), 'Lesson did not start')
+        equal(get('.lesson-head strong').textContent, 'Key', 'Wrong first role')
+        equal(get('.lesson-foot .advance').textContent, 'Next · Rim', 'Wrong next role')
+        equal(byLabel('Step 3, Backdrop').dataset.step, '3', 'Wrong backdrop step')
+        byLabel('Close lesson').click()
+        await until(() => find('.lamp-list'), 'Inspector not restored')
+        equal(get('.lamp-name').textContent, 'Backdrop', 'Learn changed the editor order')
+        get('.reel [aria-label="Three-point"]').click()
+        await new Promise(requestAnimationFrame)
+        equal(get('.lamp-name').textContent, 'Backdrop', 'Active thumbnail discarded edits')
+        keyboard(app().body, 'r')
+        await until(() => find('[aria-label="Choose light, Fill"]'), 'Explicit reset failed')
+        return 'Top export menu · rename · lesson follows roles · editor order preserved'
+      })
+      check('Edit only the selected light', async () => {
+        byLabel('Choose light, Fill').click()
+        await until(() => get('.lamp-list [aria-pressed="true"]').textContent === 'Fill', 'Select Fill')
+        keyboard(get('.lamp-list [aria-pressed="true"]'), 'F2')
+        await until(() => find('dialog[open] .edit-light-actions'), 'Missing light editor')
+        equal(get('.editing-lamp strong').textContent, 'Fill', 'Editing the wrong light')
+        get('.edit-light-actions button:last-child').click()
+        const names = () =>
+          [...app().querySelectorAll('.lamp-name')].map((el) => el.textContent).join(',')
+        await expect(names, 'Key,Rim', 'Remove Fill alone')
+        undo()
+        await expect(names, 'Key,Fill,Rim', 'Undo restores Fill in place')
+        return 'F2, remove and undo'
+      })
       check('Name stays under the pointer', async () => {
         await panel('Studio')
         get('.reel [aria-label="Red & aqua"]').click()
@@ -909,9 +965,9 @@
           () => find('.pin-name[aria-label="Select Fill in studio"]'),
           'Missing three-point rig',
         )
-        const exportButton = byLabel('Export PNG')
+        const compareButton = byLabel('Compare lighting')
         const settle = async () => {
-          await until(() => !exportButton.disabled, 'Lesson lights still changing')
+          await until(() => !compareButton.disabled, 'Lesson lights still changing')
           await afterPaint()
         }
         const step = (n, lamp) => byLabel('Step ' + n + ', ' + lamp)
@@ -945,7 +1001,7 @@
         assert(note() !== key, 'The prompt stayed on the key')
         await until(() => {
           levels.push(brightness())
-          return !exportButton.disabled
+          return !compareButton.disabled
         }, 'The fill did not finish turning on')
         await afterPaint()
         const end = brightness()
@@ -975,14 +1031,15 @@
         keyboard(body, 'ArrowUp')
         await afterPaint()
         equal(name(), 'Three-point', 'Stop at first')
+        const last = get('.reel button:last-child').getAttribute('aria-label')
         keyboard(current(), 'End')
-        await expect(name, 'Blank scene', 'End selects last')
+        await expect(name, last, 'End selects last')
         keyboard(body, 'ArrowDown')
         await afterPaint()
-        equal(name(), 'Blank scene', 'Stop at last')
+        equal(name(), last, 'Stop at last')
         keyboard(current(), 'ArrowRight')
         await afterPaint()
-        equal(name(), 'Blank scene', 'Stop at right edge')
+        equal(name(), last, 'Stop at right edge')
         keyboard(current(), 'Home')
         await expect(name, 'Three-point', 'Home selects first')
         keyboard(byLabel('Monochrome'), 'ArrowDown')
@@ -1146,6 +1203,43 @@
           frame.style.cssText = before
         }
         return 'Drag, cancel, reset, keyboard, narrow and stacked views'
+      })
+      check('Replace a model before and after placement', async () => {
+        const win = frame.contentWindow
+        const upload = (root, obj) => {
+          const input = get(root + ' input[type="file"]')
+          const files = new win.DataTransfer()
+          files.items.add(new win.File([obj], 'subject.obj'))
+          input.files = files.files
+          input.dispatchEvent(new win.Event('change', { bubbles: true }))
+        }
+        const mesh = 'v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\nf 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4'
+        const painted = mesh.replace(/^v .+$/gm, '$& 1 0 0')
+        const material = () => find('.material-switch [aria-pressed="true"]')?.textContent
+        byLabel('Import model').click()
+        await until(() => find('dialog[open] input[type="file"]'), 'No import picker')
+        upload('dialog', mesh)
+        await expect(material, 'Clay', 'No material fallback')
+        byLabel('Replace model')
+        upload('.model-heading', painted)
+        await expect(material, 'Original', 'Vertex colours not restored')
+        get('.model-heading .primary').click()
+        await until(() => !find('.model-heading'), 'Set did not finish placement')
+        byLabel('Edit model').click()
+        await until(() => find('dialog[open] input[type="file"]'), 'No edit menu')
+        assert(get('dialog').textContent.includes('Replace model'), 'Missing replacement action')
+        upload('dialog', 'broken')
+        await until(() => find('dialog [role="alert"]'), 'Missing file error')
+        assert(find('.camera canvas[aria-label="Original materials"]'), 'Error replaced the subject')
+        upload('dialog', mesh)
+        await expect(material, 'Clay', 'Second replacement failed')
+        get('.model-heading .primary').click()
+        await until(() => !find('.model-heading'), 'Set did not close')
+        byLabel('Edit model').click()
+        await until(() => find('dialog[open] .menu-list'), 'No restore menu')
+        get('dialog .menu-list button:last-child').click()
+        await until(() => find('[aria-label="Import model"]') && !find('dialog'), 'Restore failed')
+        return 'OBJ, clay, vertex colours, invalid file, restore David'
       })
       let passed = 0
       try {

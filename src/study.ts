@@ -1,5 +1,6 @@
-import { activeLights, passive, type Lamp, type Preset, type Rig } from './lighting.ts'
-import { aboveFloor } from './scene/clearance.ts'
+import { lessonOrder, lightRole, normalizeName, type LightRole } from './lightRoles.ts'
+import { activeLights, passive, presets, type Lamp, type Preset, type Rig } from './lighting.ts'
+import { aboveFloor, minimumHeight } from './scene/clearance.ts'
 
 type Exercise = {
   title: string
@@ -10,6 +11,15 @@ export type Study = {
   lights: Lamp[]
   index: number
   mode: 'build' | 'solo' | 'without'
+}
+
+function roleOf(lamp: Lamp) {
+  return lightRole(lamp.name) ?? (lamp.aim === 'Backdrop' ? 'Backdrop' : undefined)
+}
+
+const authored = new Map(presets.map((preset) => [preset.id, preset.lights]))
+function sameLamp(a: Lamp, b: Lamp) {
+  return a.id === b.id && normalizeName(a.name) === normalizeName(b.name)
 }
 
 const lessons: Record<string, Exercise> = {
@@ -214,7 +224,10 @@ const lessons: Record<string, Exercise> = {
     instruction: 'Widen the strip to soften the cheek shadow.',
   },
 }
-const roles: Record<string, Exercise> = {
+const roles: Partial<Record<LightRole, Exercise>> = {
+  Key: lessons.three,
+  'Left edge': lessons.badger,
+  'Top edge': lessons.sunrim,
   Fill: {
     title: 'Control the contrast',
     control: 'power',
@@ -257,67 +270,71 @@ export function exercise(base: Preset, lamp: Lamp): Exercise {
       control: 'distance',
       instruction: 'Move the card closer to brighten the eye socket.',
     }
-  const first = base.lights[0]
-  if (first?.id === lamp.id && lamp.type === first.type && lamp.aim === first.aim) {
-    if (lessons[base.id]) return lessons[base.id]
-  }
-  if (lamp.aim === 'Backdrop' && lamp.type === 'Fresnel') {
+  const original = authored.get(base.id)
+  const first = original?.[0]
+  if (first && sameLamp(first, lamp) && lamp.type === first.type && lamp.aim === first.aim)
+    return lessons[base.id]
+
+  // A renamed light must not inherit a special prompt from its old slot.
+  const preset = original?.some((l) => sameLamp(l, lamp)) ? base.id : undefined
+  const role = roleOf(lamp)
+  if (role === 'Backdrop' && lamp.type === 'Fresnel') {
     return {
       title: 'Light the sweep',
       control: 'beam',
       instruction: 'Widen the beam until the curls stand out.',
     }
   }
-  if (lamp.aim === 'Backdrop')
+  if (role === 'Backdrop')
     return {
       title: 'Light the sweep',
       control: 'power',
       instruction: 'Brighten the wall until the curls blend in.',
     }
-  if (base.id === 'flat' && lamp.name === 'Fill')
+  if (preset === 'flat' && role === 'Fill')
     return {
       title: 'Balance both sides',
       control: 'power',
       instruction: 'Halve the fill. Watch the nose shadow return.',
     }
-  if (lamp.name === 'Right edge')
+  if (role === 'Right edge')
     return {
       title: 'Frame the face',
       control: 'azimuth',
       instruction: 'Turn the light until both edges look equally wide.',
     }
-  if (base.id === 'neon' && lamp.name === 'Edge')
+  if (preset === 'neon' && role === 'Edge' && lamp.type === 'Tube')
     return {
       title: 'Mix the two strips',
       control: 'azimuth',
       instruction: 'Turn the tube until the colours meet on the face.',
     }
-  if (lamp.name === 'Top edge' && lamp.type === 'Fresnel')
+  if (role === 'Top edge' && lamp.type === 'Fresnel')
     return {
       title: 'Pick out the curls',
       control: 'beam',
       instruction: 'Narrow the beam to light just a few curls.',
     }
-  if (lamp.name === 'Ember')
+  if (role === 'Ember')
     return {
       title: 'Add a second flame',
       control: 'power',
       instruction: 'Dim the light to shade one side of the chin.',
     }
-  if (base.id === 'aqua' && lamp.name === 'Rim')
+  if (preset === 'aqua' && role === 'Rim')
     return {
       title: 'Separate the jaw',
       control: 'power',
       instruction: 'Raise power until the jawline glows.',
     }
-  if (base.id === 'violet' && lamp.name === 'Rim')
+  if (preset === 'violet' && role === 'Rim')
     return {
       title: 'Overlap the lights',
       control: 'azimuth',
       instruction: 'Turn the rim until colours mix on the cheek.',
     }
   return (
-    roles[lamp.name] ?? {
+    (role && roles[role]) ?? {
       title: 'See what this light adds',
       control: 'power',
       instruction: 'Raise the power. Which shadows fade first?',
@@ -327,13 +344,37 @@ export function exercise(base: Preset, lamp: Lamp): Exercise {
 
 // The exercise is a scratch copy. Never write its temporary switches or
 // isolated view back to the user's real setup, even when keeping the edits.
-export function beginStudy(rig: Rig): Study {
+export function beginStudy(rig: Rig, base?: Preset): Study {
   const lights = [...rig.lights]
   const first = lights.findIndex((l) => !passive(l.type))
   if (first > 0) lights.unshift(...lights.splice(first, 1))
+  const id = base?.id ?? ('id' in rig && typeof rig.id === 'string' ? rig.id : undefined)
+  const original = id ? authored.get(id) : undefined
+  const sources = lights.filter((l) => !passive(l.type))
+  // Authored lessons can intentionally start at the backdrop (e.g. Ember).
+  // For a custom setup, sort only emitters. A modifier keeps its place in
+  // the lesson and equal roles retain their original relative order.
+  if (original?.length !== sources.length || !original.every((l, i) => sameLamp(l, sources[i]))) {
+    const rank = (l: Lamp) => {
+      const role = roleOf(l)
+      return role ? lessonOrder[role] : Number.MAX_SAFE_INTEGER
+    }
+    sources.sort((a, b) => rank(a) - rank(b))
+    let next = 0
+    for (let i = 0; i < lights.length; i++) {
+      if (!passive(lights[i].type)) lights[i] = sources[next++]
+    }
+  }
   return { lights, index: 0, mode: 'build' }
 }
 export function changeStudy(s: Study, patch: Partial<Lamp>): Study {
+  const active = s.lights[s.index]
+  if (
+    active.locked &&
+    (['azimuth', 'height', 'distance', 'roll', 'pick', 'aim'].some((key) => key in patch) ||
+      minimumHeight({ ...active, ...patch }) > active.height)
+  )
+    return s
   const lights = s.lights.map((l, i) => (i === s.index ? aboveFloor({ ...l, ...patch }) : l))
   return { ...s, lights, mode: s.mode === 'without' ? 'build' : s.mode }
 }

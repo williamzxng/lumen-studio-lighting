@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en">
   <meta charset="utf-8" />
+  <link rel="icon" href="../lumen.svg" />
   <title>Grazing rays at the plinth · Lumen</title>
   <style>
     body {
@@ -30,12 +31,17 @@
     import { plinthRadius } from '../src/lighting.ts'
     const status = document.querySelector('output')
     const width = 257,
-      height = 6
+      height = 9
     const renderer = new T.WebGLRenderer({ canvas: document.querySelector('canvas') })
     renderer.setSize(width, height, false)
     const material = new T.ShaderMaterial({
       vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
-      uniforms: { plinthRadius: { value: plinthRadius } },
+      uniforms: {
+        plinthRadius: { value: plinthRadius },
+        hasPodium: { value: true },
+        podiumScale: { value: new T.Vector2(2, 1) },
+        podiumTrim: { value: 2 },
+      },
       fragmentShader:
         shared +
         field +
@@ -54,6 +60,12 @@
           if(row==3){l=normalize(vec3(angle,-1.,0.));hit=true;}
           if(row==4){l=normalize(vec3(angle,-1.,0.));limit=.18;}
           if(row==5){p=vec3(.55,.41,.0);l=normalize(vec3(-1.,angle,0.));hit=true;}
+          // Skim the expanded foot and crown, but miss the narrower shaft.
+          if(row>=6){
+            p=vec3(.55,row==6?.095:row==7?.955:.52,.39);
+            l=normalize(vec3(-1.,angle,0.));
+            hit=row!=8;
+          }
           float visible=baseShadow(p,l,limit,.016);
           float correct=hit?1.-visible:visible;
           gl_FragColor=vec4(vec3(correct),1.);

@@ -347,6 +347,7 @@ export function fixture(type: Fixture) {
     aim.fromArray(target(l))
     attitude.lookAt(pivot.position, aim, vertical)
     pivot.quaternion.setFromRotationMatrix(attitude)
+    if (l.roll) pivot.rotateZ(T.MathUtils.degToRad(l.roll))
     rear.setFromMatrixColumn(attitude, 2)
     anchor.copy(pivot.position).addScaledVector(rear, mount * 0.58)
     bracket.position.copy(pivot.position).addScaledVector(rear, mount)

@@ -1,10 +1,53 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import * as T from 'three'
-import { baseHeight, plinthRadius } from '../src/lighting.ts'
+import { baseHeight, defaultStage, plinthRadius, presets } from '../src/lighting.ts'
 import { pedestalGeometry } from '../src/scene/pedestal.ts'
+import { placePodium } from '../src/scene/frameCamera.ts'
+import { lightingUniforms, setLighting } from '../src/scene/emitters.ts'
 
 for (const view of ['studio', 'monitor'] as const) {
+  test(`The ${view} podium scales both mouldings with diameter while keeping the seat still`, () => {
+    const mesh = new T.Mesh(pedestalGeometry(view))
+    const p = mesh.geometry.getAttribute('position')
+    const n = mesh.geometry.getAttribute('normal')
+    const rest = p.array.slice()
+    const normals = n.array.slice()
+    const uniforms = lightingUniforms()
+    const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-6, a + ' != ' + b)
+    for (const [diameter, height, scale] of [
+      [0.2, 1.8, 0.75],
+      [1, 1.04, 2],
+      [1.5, 1.04, 1],
+      [1.5, 0.1, 3],
+      [0.41, 1.04, 1],
+    ]) {
+      const stage = { ...defaultStage, diameter, height, scale }
+      const rig = { ...presets[0], stage }
+      placePodium(mesh, rig)
+      setLighting(uniforms, rig)
+      const y = (i: number) => p.getY(i) * mesh.scale.y
+      near(y(0), 0)
+      near(y(p.count - 1), height)
+      const rims = []
+      for (let i = 1; i < p.count; i++) {
+        assert.ok(y(i) >= y(i - 1), 'mouldings overlap')
+        if (Math.abs(p.getZ(i) - plinthRadius) < 1e-7) rims.push(y(i))
+        near(Math.hypot(n.getX(i), n.getY(i), n.getZ(i)), 1)
+      }
+      assert.equal(rims.length, 4)
+      const factor = (rims[1] - rims[0]) / 0.03
+      near(rims[3] - rims[2], 0.039 * factor)
+      near(uniforms.podiumTrim.value * uniforms.podiumScale.value.y, factor)
+      if (height > 0.1) near(factor, diameter / defaultStage.diameter)
+      else assert.ok(rims[2] - rims[1] > height / 4)
+    }
+    assert.deepEqual(p.array, rest)
+    assert.deepEqual(n.array, normals)
+    mesh.geometry.dispose()
+    mesh.material.dispose()
+  })
+
   test(`The ${view} pedestal is closed and has outward-facing bevels`, () => {
     const g = pedestalGeometry(view)
     const p = g.getAttribute('position')

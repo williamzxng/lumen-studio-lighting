@@ -42,10 +42,11 @@ test('Pinch uses the full two-dimensional span, clips once and returns to the or
   const g = createPortraitGesture()
   g.start(touch(3, 40, 80), frame)
   g.start(touch(7, 100, 160), frame)
-  assert.deepEqual(g.move(touch(7, 160, 240)), { zoom: 190 })
-  assert.equal(g.move(touch(7, 220, 320)), undefined)
+  assert.deepEqual(g.move(touch(7, 160, 240)), { zoom: 200 })
+  assert.deepEqual(g.move(touch(7, 220, 320)), { zoom: 300 })
+  assert.equal(g.move(touch(7, 280, 400)), undefined)
   assert.deepEqual(g.move(touch(7, 100, 160)), { zoom: 100 })
-  assert.deepEqual(g.move(touch(7, 40, 80)), { zoom: 65 })
+  assert.deepEqual(g.move(touch(7, 40, 80)), { zoom: 25 })
   assert.deepEqual(g.move(touch(7, 100, 160)), { zoom: 100 })
   assert.equal(g.end(), true)
   assert.equal(g.end(7), false)
@@ -71,7 +72,7 @@ test('A second input source or extra finger cannot steal a gesture', () => {
 })
 
 test('Translating a pinch retains scale at either limit in either event order', () => {
-  for (const zoom of [65, 100, 190])
+  for (const zoom of [25, 100, 300])
     for (const order of [
       [1, 2],
       [2, 1],

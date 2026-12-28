@@ -8,7 +8,12 @@ import vertexShader from './portrait.vert?raw'
 import shared from './light.glsl?raw'
 import grain from './grain.glsl?raw'
 import field from './field.glsl?raw'
-import { screenVertex } from './Relight'
+import { originalPass, hasOriginal } from './materials'
+import materialVertex from './material.vert?raw'
+import materialGLSL from './material.glsl?raw'
+import pbr from './pbr.glsl?raw'
+import type { ImportField } from './importField'
+import { screenVertex } from './screenVertex'
 
 type Inputs = Record<string, T.IUniform>
 const tileWidth = 1024
@@ -36,19 +41,17 @@ const vectors = (a: Channel, c: Channel, colorIndex: number, height: number, axi
 
 // One untiled vertex index always corresponds to one point on the cast.
 // The camera can move without changing the locations at which light is sampled.
-export class Sculpture {
-  private uniforms: Inputs
+export class SurfaceLight {
+  protected uniforms: Inputs
   private height: number
   private offset = new T.Vector2()
   private atlas: T.WebGLRenderTarget
-  private sweep = new T.WebGLRenderTarget(1, 1, { depthBuffer: false, type: T.HalfFloatType })
-  private sweepMaterial: T.ShaderMaterial
-  private filmSize = new T.Vector2()
   private positions: T.DataTexture
   private bounce: T.DataTexture
   private normals: T.DataTexture
   private quad: T.Mesh<T.PlaneGeometry, T.ShaderMaterial>
-  private materials: T.ShaderMaterial[]
+  readonly clay: T.ShaderMaterial
+  readonly original?: T.ShaderMaterial[]
   private mask: T.WebGLRenderTarget
   private visibility: T.Mesh<T.PlaneGeometry, T.ShaderMaterial>
   private view = ''
@@ -58,7 +61,12 @@ export class Sculpture {
     plaster: T.Color,
     private volume: T.Data3DTexture,
     geometry: T.BufferGeometry,
+    imported?: { source: T.BufferGeometry; field: ImportField },
   ) {
+    const mapped = imported && hasOriginal(imported.source)
+    const defines: Record<string, number> = {}
+    if (imported) defines.IMPORT_FIELD = 1
+    if (mapped) defines.MATERIAL_VISIBILITY = 1
     this.height = 8 * Math.ceil(geometry.getAttribute('position').count / (8 * tileWidth))
     this.positions = vectors(
       geometry.getAttribute('position'),
@@ -89,7 +97,7 @@ export class Sculpture {
     this.bounce.needsUpdate = true
     this.atlas = new T.WebGLRenderTarget(tileWidth * 3, this.height * 2, {
       depthBuffer: false,
-      format: T.RGFormat,
+      format: mapped ? T.RGBAFormat : T.RGFormat,
       type: T.HalfFloatType,
       minFilter: T.NearestFilter,
       magFilter: T.NearestFilter,
@@ -101,7 +109,7 @@ export class Sculpture {
       minFilter: T.NearestFilter,
       magFilter: T.NearestFilter,
     })
-    const uniforms = (this.uniforms = {
+    const uniforms: Inputs = (this.uniforms = {
       visibleGrid: { value: this.mask.texture },
       ...common,
       bounceGrid: { value: this.bounce },
@@ -114,10 +122,15 @@ export class Sculpture {
       volume: { value: volume },
       plaster: { value: plaster },
     })
+    if (imported) {
+      uniforms.volumeMin = { value: new T.Vector3(...imported.field.min) }
+      uniforms.extent = { value: new T.Vector3(...imported.field.extent) }
+    }
     this.quad = new T.Mesh(
       new T.PlaneGeometry(2, 2),
       new T.ShaderMaterial({
         vertexShader: screenVertex,
+        defines,
         fragmentShader: shared + field + surfaceLighting,
         uniforms,
         depthTest: false,
@@ -129,6 +142,7 @@ export class Sculpture {
       this.quad.geometry,
       new T.ShaderMaterial({
         vertexShader: screenVertex,
+        defines,
         fragmentShader: shared + field + cameraMask,
         uniforms,
         depthTest: false,
@@ -136,6 +150,70 @@ export class Sculpture {
       }),
     )
     this.visibility.frustumCulled = false
+    this.clay = new T.ShaderMaterial({
+      uniforms,
+      defines,
+      vertexShader: '#define SCULPTURE_VERTEX\n' + shared + materialVertex + sculptureVertex,
+      fragmentShader: shared + grain + materialGLSL + pbr + sculptureFragment,
+    })
+    if (mapped) this.original = originalPass(imported.source, this.clay)
+  }
+
+  illuminate(r: T.WebGLRenderer, camera: T.PerspectiveCamera, frame: string, keys: string[]) {
+    camera.clearViewOffset()
+    camera.updateMatrixWorld()
+    if (this.view !== frame) {
+      this.view = frame
+      this.keys = []
+      r.setRenderTarget(this.mask)
+      r.render(this.visibility, camera)
+    }
+    let active = false
+    for (let i = 0; i < keys.length; i++) {
+      if (keys[i] === this.keys[i]) continue
+      if (!active) {
+        r.setRenderTarget(this.atlas)
+        active = true
+      }
+      this.offset.set((i % 3) * tileWidth, Math.floor(i / 3) * this.height)
+      this.uniforms.sourceIndex.value = i
+      this.quad.material.uniformsNeedUpdate = true
+      r.setScissor(this.offset.x, this.offset.y, tileWidth, this.height)
+      r.render(this.quad, camera)
+    }
+    this.keys = keys
+  }
+  invalidate() {
+    this.view = ''
+    this.keys = []
+  }
+  dispose() {
+    for (const d of [
+      this.mask,
+      this.visibility.material,
+      this.bounce,
+      this.positions,
+      this.normals,
+      this.atlas,
+      this.quad.geometry,
+      this.quad.material,
+      this.clay,
+      this.volume,
+    ])
+      d.dispose()
+  }
+}
+
+// David's sweep and pedestal use measured bands of the scan. Imported models
+// share the surface renderer above and use their own triangle shadows on set.
+export class Sculpture extends SurfaceLight {
+  private sweep = new T.WebGLRenderTarget(1, 1, { depthBuffer: false, type: T.HalfFloatType })
+  private sweepMaterial: T.ShaderMaterial
+  private filmSize = new T.Vector2()
+  private materials: T.ShaderMaterial[]
+  constructor(common: Inputs, plaster: T.Color, volume: T.Data3DTexture, geometry: T.BufferGeometry) {
+    super(common, plaster, volume, geometry)
+    const uniforms = this.uniforms
     this.sweepMaterial = new T.ShaderMaterial({
       uniforms: { ...uniforms, surface: { value: 1 } },
       vertexShader,
@@ -144,11 +222,7 @@ export class Sculpture {
       depthWrite: false,
     })
     this.materials = [
-      new T.ShaderMaterial({
-        uniforms,
-        vertexShader: '#define SCULPTURE_VERTEX\n' + shared + sculptureVertex,
-        fragmentShader: shared + grain + sculptureFragment,
-      }),
+      this.clay,
       new T.ShaderMaterial({
         uniforms: { image: { value: this.sweep.texture }, size: { value: this.filmSize } },
         vertexShader,
@@ -177,27 +251,7 @@ export class Sculpture {
     keys: string[],
     _fixtures: number,
   ) {
-    camera.clearViewOffset()
-    camera.updateMatrixWorld()
-    if (this.view !== frame) {
-      this.view = frame
-      r.setRenderTarget(this.mask)
-      r.render(this.visibility, camera)
-    }
-    let active = false
-    for (let i = 0; i < keys.length; i++) {
-      if (keys[i] === this.keys[i]) continue
-      if (!active) {
-        r.setRenderTarget(this.atlas)
-        active = true
-      }
-      this.offset.set((i % 3) * tileWidth, Math.floor(i / 3) * this.height)
-      this.uniforms.sourceIndex.value = i
-      this.quad.material.uniformsNeedUpdate = true
-      r.setScissor(this.offset.x, this.offset.y, tileWidth, this.height)
-      r.render(this.quad, camera)
-    }
-    this.keys = keys
+    this.illuminate(r, camera, frame, keys)
     // Only the continuous paper sweep is rendered into this smaller buffer.
     // The plinth and David retain native geometry and edge coverage.
     r.setRenderTarget(this.sweep)
@@ -213,25 +267,11 @@ export class Sculpture {
     r.render(scene, camera)
     r.setRenderTarget(null)
   }
-  invalidate() {
-    this.view = ''
-    this.keys = []
-  }
   dispose() {
-    for (const d of [
-      this.mask,
-      this.visibility.material,
-      this.bounce,
-      this.sweep,
-      this.sweepMaterial,
-      this.positions,
-      this.normals,
-      this.atlas,
-      this.quad.geometry,
-      this.quad.material,
-      ...this.materials,
-      this.volume,
-    ])
-      d.dispose()
+    super.dispose()
+    this.sweep.dispose()
+    this.sweepMaterial.dispose()
+    this.materials[1].dispose()
+    this.materials[2].dispose()
   }
 }

@@ -1,3 +1,5 @@
+import { lightRole } from './lightRoles'
+import { tr, lightName } from './i18n'
 import { ArrowLeft, ArrowRight, Check, RotateCcw, X } from 'lucide-react'
 import { Slider } from './controls'
 import { passive, type Preset, type Rig } from './lighting'
@@ -16,18 +18,18 @@ function LessonNext({ study, original, update, close }: LessonProps) {
   const { lights, index } = study
   const next = lights[index + 1]
   const changed = lights.some((l) => !original.lights.includes(l))
-  const finish = changed ? 'Keep edits' : 'Finish'
+  const finish = changed ? tr('Keep edits') : tr('Finish')
   return (
     <button
       type="button"
       className="advance"
-      title={next ? undefined : changed ? 'Keep the new light settings' : 'Finish the lesson'}
+      title={next ? undefined : changed ? tr('Keep the new light settings') : tr('Finish the lesson')}
       onClick={() => {
         if (next) update({ ...study, index: index + 1, mode: 'build' })
         else close(changed)
       }}
     >
-      {next ? 'Next · ' + next.name : finish}
+      <span>{next ? tr('Next') + ' · ' + lightName(next.name) : finish}</span>
       {next ? <ArrowRight size={15} /> : <Check size={15} />}
     </button>
   )
@@ -38,8 +40,8 @@ export function LessonNote({ study, base }: Pick<LessonProps, 'study' | 'base'>)
   const { title, instruction } = exercise(base, lamp)
   return (
     <div className="lesson-note" id="lesson-note" role="status" aria-atomic="true">
-      <h2 key={lamp.id}>{title}</h2>
-      <p key={instruction}>{instruction}</p>
+      <h2 key={lamp.id}>{tr(title)}</h2>
+      <p key={instruction}>{tr(instruction)}</p>
     </div>
   )
 }
@@ -49,59 +51,72 @@ export function Lesson(props: LessonProps) {
   const { index, lights, mode } = study
   const lamp = lights[index]
   const { control } = exercise(base, lamp)
+  const locked = lamp.locked && ['azimuth', 'distance', 'height'].includes(control)
+  const redirect =
+    lightRole(lamp.name) === 'Backdrop' && (lamp.aim !== 'Backdrop' || lamp.pick) && !passive(lamp.type)
   const moveTo = (index: number) => update({ ...study, index, mode: 'build' })
   const toggle = (next: Study['mode']) => update({ ...study, mode: mode === next ? 'build' : next })
   const previous = original.lights.find((l) => l.id === lamp.id)!
   return (
     <section
       className="light-editor teaching"
-      aria-label="Lighting lesson"
+      aria-label={tr('Lighting lesson')}
       aria-describedby="lesson-note"
     >
       <div className="lesson-head">
-        <span aria-live="polite">
-          Step {index + 1} of {lights.length}
-        </span>
-        <strong>{lamp.name}</strong>
+        <span aria-live="polite">{tr('Step {0} of {1}', index + 1, lights.length)}</span>
+        <strong>{lightName(lamp.name)}</strong>
         {lights.length > 1 && !passive(lamp.type) && (
           <button
             className="mode"
             aria-pressed={mode === 'solo'}
-            title="Show this light alone"
+            title={tr('Show this light alone')}
             onClick={() => toggle('solo')}
           >
-            Solo
+            {tr('Solo')}
           </button>
         )}
         <button
           className="mode"
           aria-pressed={mode === 'without'}
-          title="Show the full setup without this light"
+          title={tr('Show the full setup without this light')}
           onClick={() => toggle('without')}
         >
-          Without {lamp.name}
+          <span>{tr('Without {0}', lightName(lamp.name))}</span>
         </button>
         <button
           className="icon"
-          aria-label="Close lesson"
-          title="Close and restore your lights"
+          aria-label={tr('Close lesson')}
+          title={tr('Close and restore your lights')}
           onClick={() => close(false)}
         >
           <X size={16} />
         </button>
       </div>
       <div className="experiment">
-        <Slider
-          key={lamp.id}
-          {...controls[control]}
-          min={control === 'height' ? minimumHeight(lamp) : controls[control].min}
-          value={lamp[control]}
-          onChange={(v) => update(changeStudy(study, { [control]: v }))}
-        />
+        {redirect ? (
+          <button
+            className="btn"
+            disabled={lamp.locked}
+            onClick={() => update(changeStudy(study, { aim: 'Backdrop', pick: undefined }))}
+          >
+            {lamp.locked ? tr('Position locked') : tr('Aim at backdrop')}
+          </button>
+        ) : (
+          <Slider
+            disabled={locked}
+            key={lamp.id}
+            {...controls[control]}
+            label={locked ? 'Position locked' : controls[control].label}
+            min={control === 'height' ? minimumHeight(lamp) : controls[control].min}
+            value={lamp[control]}
+            onChange={(v) => update(changeStudy(study, { [control]: v }))}
+          />
+        )}
         <button
           className="icon"
-          title="Reset this light"
-          aria-label="Reset lesson light"
+          title={tr('Reset this light')}
+          aria-label={tr('Reset lesson light')}
           disabled={lamp === previous}
           onClick={() =>
             update({
@@ -118,11 +133,11 @@ export function Lesson(props: LessonProps) {
         <button
           disabled={!index}
           className="back"
-          aria-label="Previous step"
+          aria-label={tr('Previous step')}
           onClick={() => moveTo(index - 1)}
         >
           <ArrowLeft size={15} />
-          Back
+          {tr('Back')}
         </button>
         <LessonNext {...props} />
       </div>

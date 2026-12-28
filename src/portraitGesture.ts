@@ -1,4 +1,4 @@
-import { clamp, wrap, type Rig } from './lighting.ts'
+import { cameraLimits, clamp, wrap, type Rig } from './lighting.ts'
 
 type Pointer = { pointerId: number; pointerType: string; clientX: number; clientY: number }
 type Framing = Pick<Rig, 'turn' | 'zoom'>
@@ -51,7 +51,7 @@ export function createPortraitGesture() {
       p.clientX = clientX
       p.clientY = clientY
       if (points.length === 2) {
-        const next = clamp(zoomPerPixel * span(), 65, 190)
+        const next = clamp(zoomPerPixel * span(), cameraLimits.zoom.min, cameraLimits.zoom.max)
         if (Math.abs(next - zoom) < 1e-7) return
         zoom = next
         return { zoom }

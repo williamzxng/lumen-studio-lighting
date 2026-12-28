@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { PerspectiveCamera, Vector3 } from 'three'
 import {
+  defaultStage,
   position,
   presets,
   standPosition,
@@ -178,4 +179,21 @@ test('Stand drags track the grabbed leg on the floor, including tilted lamps and
         dragLight(d, v.project(start.x, start.z, start.y))
         assert.ok(point(d.lamp).distanceTo(point(lamp)) < 1e-6)
       }
+})
+
+test('A floor drag tracks the pointer in metres and saves the base distance once', () => {
+  for (const scale of [0.75, 1, 2.5, 4]) {
+    const stage = { ...defaultStage, scale }
+    const v = view(true)
+    const [lamp] = worldLights([{ ...key, distance: 1, azimuth: 90 }], 0, undefined, stage)
+    const drag = beginLightDrag(lamp, v.project(scale, 0), { x: 100, y: 100 }, 'fixture', v)
+    for (const r of [1.2, 1.6, 0.65, 0.3, 2]) {
+      const patch = dragLight(drag, v.project(scale * r, 0))
+      assert(patch)
+      const expected = Math.min(1.84, Math.max(0.45, r))
+      assert(Math.abs(patch.distance - expected) < 1e-6)
+      assert(Math.abs(drag.lamp.distance - expected * scale) < 1e-6)
+      assert.equal(patch.height, key.height)
+    }
+  }
 })

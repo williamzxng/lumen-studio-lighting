@@ -80,3 +80,23 @@ test('A steeply tilted light clears its yoke, offset arm and riser', () => {
     }
   }
 })
+
+test('Rolled light and card corners clear the floor in the studio', () => {
+  for (const type of types) {
+    const model = fixture(type)
+    for (const roll of [-135, -90, -45, 15, 45, 60, 90, 120, 166])
+      for (const aim of ['Face', 'Chest', 'Backdrop'] as const) {
+        const lamp = aboveFloor({
+          ...newLamp(type, 1),
+          size: 145,
+          distance: 1.84,
+          roll,
+          aim,
+          height: 0.58,
+        })
+        model.update(lamp, false)
+        model.group.updateMatrixWorld(true)
+        assert.ok(lowestVertex(model.pivot) > 0.005, JSON.stringify(lamp))
+      }
+  }
+})

@@ -1,6 +1,11 @@
+import { hasOriginal, originalPass } from './materials'
+import materialVertex from './material.vert?raw'
+import materialGLSL from './material.glsl?raw'
+import pbr from './pbr.glsl?raw'
 import * as T from 'three'
-import { release, surround, pedestalGeometry } from './model'
-import { cameraPosition, portraitAim, portraitZoom, type Rig } from '../lighting.ts'
+import { extendPaper, release, surround, pedestalGeometry } from './model'
+import { frameCamera, placeSubject, placePodium } from './frameCamera'
+import { type Rig } from '../lighting.ts'
 import { lightingUniforms } from './emitters'
 import shared from './light.glsl?raw'
 import display from './display.glsl?raw'
@@ -73,7 +78,7 @@ function illuminate(shader: T.WebGLProgramParametersWithUniforms, uniforms: SetU
       `
       #include <begin_vertex>
       setPoint=(modelMatrix*vec4(transformed,1.)).xyz;
-      setNormal=mat3(modelMatrix)*normal;
+      setNormal=mat3(modelMatrix)*(normal/vec3(dot(modelMatrix[0].xyz,modelMatrix[0].xyz),dot(modelMatrix[1].xyz,modelMatrix[1].xyz),dot(modelMatrix[2].xyz,modelMatrix[2].xyz)));
       setAO=${cast ? 'color.r' : '1.'};
     `,
     )
@@ -81,6 +86,47 @@ function illuminate(shader: T.WebGLProgramParametersWithUniforms, uniforms: SetU
     'void main() {',
     (cast ? '#define MINI_CAST\n' : '') + shared + display + miniature + '\nvoid main() {',
   )
+}
+
+// Use the same sampled finish for the tripod screen, the studio and its
+// translucent foreground cutaway. The studio keeps its existing depth bias.
+function originalSubject(g: T.BufferGeometry, uniforms: SetUniforms, studio = false, overlay = false) {
+  if (!hasOriginal(g)) return
+  const pass = new T.ShaderMaterial({
+    uniforms,
+    defines: { MINI_CAST: 1 },
+    transparent: overlay,
+    depthWrite: !overlay,
+    depthFunc: overlay ? T.EqualDepth : T.LessEqualDepth,
+    vertexShader:
+      materialVertex +
+      `
+      attribute vec3 color;
+      varying vec3 setPoint,setNormal;
+      varying float setAO;
+      void main(){
+        materialVertex();
+        setPoint=(modelMatrix*vec4(position,1.)).xyz;
+        setNormal=mat3(modelMatrix)*(normal/vec3(dot(modelMatrix[0].xyz,modelMatrix[0].xyz),dot(modelMatrix[1].xyz,modelMatrix[1].xyz),dot(modelMatrix[2].xyz,modelMatrix[2].xyz)));
+        setAO=color.r;
+        gl_Position=projectionMatrix*viewMatrix*vec4(setPoint,1.);
+        ${overlay ? 'gl_Position.z=(gl_Position.z-gl_Position.w)*.5;' : ''}
+      }`,
+    fragmentShader:
+      shared +
+      display +
+      materialGLSL +
+      pbr +
+      miniature +
+      `
+      uniform bool emptySet;
+      void main(){
+        vec3 colour=studioExposure();
+        ${studio ? 'if(emptySet)colour+=glbBase*.19;' : ''}
+        gl_FragColor=vec4(displayValue(colour),${overlay ? '.91' : '1.'});
+      }`,
+  })
+  return originalPass(g, pass)
 }
 
 // Keep the flip-out screen entirely on the studio GPU. Draw only the three
@@ -95,9 +141,11 @@ export class CameraFeed {
   private camera = new T.PerspectiveCamera(23.4, 256 / 150, 0.1, 20)
   private scene = new T.Scene()
   private head?: T.Mesh
+  private clay?: T.ShaderMaterial
+  private original?: T.ShaderMaterial[]
   private wall: T.Mesh
   private dirty = true
-  private turn = 0
+  private subjectRig?: Rig
   private uniforms: SetUniforms
 
   constructor(uniforms: SetUniforms) {
@@ -117,7 +165,7 @@ export class CameraFeed {
         attribute vec3 color;
         void main(){
           setPoint=(modelMatrix*vec4(position,1.)).xyz;
-          setNormal=mat3(modelMatrix)*normal;
+          setNormal=mat3(modelMatrix)*(normal/vec3(dot(modelMatrix[0].xyz,modelMatrix[0].xyz),dot(modelMatrix[1].xyz,modelMatrix[1].xyz),dot(modelMatrix[2].xyz,modelMatrix[2].xyz)));
           setAO=${type === 'cast' ? 'color.r' : '1.'};
           gl_Position=projectionMatrix*viewMatrix*vec4(setPoint,1.);
         }`,
@@ -130,19 +178,32 @@ export class CameraFeed {
   }
 
   mount(geometry: T.BufferGeometry) {
-    this.head = new T.Mesh(geometry, this.surface('cast'))
-    this.scene.add(this.head)
-    this.head.rotation.y = this.turn
+    if (!this.head) {
+      this.clay = this.surface('cast')
+      this.head = new T.Mesh(geometry, this.clay)
+      this.scene.add(this.head)
+    }
+    this.head.geometry = geometry
+    this.original = originalSubject(geometry, this.uniforms)
+    this.head.material = this.subjectRig?.modelOriginal && this.original ? this.original : this.clay!
+    if (this.subjectRig) placeSubject(this.head, this.subjectRig)
     this.dirty = true
   }
   update(rig: Rig) {
-    this.camera.position.fromArray(cameraPosition(rig.cameraAngle))
-    this.camera.lookAt(...portraitAim(rig))
-    this.camera.zoom = portraitZoom(rig.zoom)
-    this.camera.updateProjectionMatrix()
+    frameCamera(this.camera, rig, rig.cameraAngle ?? 0, 1, 23.4)
+    placePodium(this.wall.children[0], rig)
     this.wall.rotation.y = T.MathUtils.degToRad(rig.sceneTurn ?? 0)
-    this.turn = T.MathUtils.degToRad(rig.turn)
-    if (this.head) this.head.rotation.y = this.turn
+    extendPaper(
+      this.wall,
+      this.camera,
+      this.uniforms.paperExtension.value,
+      this.uniforms.paperSpread.value,
+    )
+    this.subjectRig = rig
+    if (this.head) {
+      this.head.material = rig.modelOriginal && this.original ? this.original : this.clay!
+      placeSubject(this.head, rig)
+    }
     this.dirty = true
     return this.camera.quaternion
   }
@@ -161,7 +222,7 @@ export class CameraFeed {
     // The cast geometry is shared with the main studio.
     if (this.head) {
       this.scene.remove(this.head)
-      ;(this.head.material as T.Material).dispose()
+      this.clay?.dispose()
     }
     release(this.scene)
     this.target.dispose()
@@ -189,13 +250,16 @@ export function stageMaterial(uniforms: SetUniforms, cove = false) {
         '#include <fog_fragment>',
         /* glsl */ `
         vec3 vSet=inverseSet*setPoint;
+        // Only the layout fade uses room-relative coordinates. Compute
+        // illumination from setPoint in metres, even at maximum spacing.
+        vSet.xz/=paperSpread;
         // Retain a subdued work light on the floor so dark rigs can be
         // edited and stand shadows still anchor the equipment.
         vec3 paper=studioExposure();
         float work=mix(.56,.105,smoothstep(.0,1.05,vSet.y));
         gl_FragColor.rgb=paper*(1.-work*.6)+work*gl_FragColor.rgb;
         // The rear return recedes when looking from behind or straight down.
-        float front=smoothstep(-.25,4.,(inverseSet*cameraPosition).z);
+        float front=smoothstep(-.25,4.,(inverseSet*cameraPosition).z/paperSpread);
         // The wall is a separate return. The continuous floor remains
         // under the camera even when it travels behind the paper.
         float back=1.-smoothstep(2.58,3.6,-vSet.z);
@@ -238,7 +302,7 @@ export function pedestalMaterial(uniforms: SetUniforms) {
 // lit surface over itself leaves a clear view unchanged. Where gear overlaps,
 // both silhouettes remain visible, with no camera-distance opacity threshold.
 export function studioSubject(geometry: T.BufferGeometry, uniforms: SetUniforms) {
-  const surface = (overlay: boolean) => {
+  const surface = (overlay: boolean): T.Mesh => {
     const material = new T.MeshBasicMaterial({
       vertexColors: true,
       toneMapped: false,
@@ -322,7 +386,24 @@ export function studioSubject(geometry: T.BufferGeometry, uniforms: SetUniforms)
   }
   cutaway.add(depth, overlay)
   head.add(cutaway)
-  return Object.assign(head, { cutaway })
+  const clay = head.material,
+    clayOverlay = overlay.material
+  let original: T.ShaderMaterial[] | undefined
+  let over: T.ShaderMaterial[] | undefined
+  function finish(useOriginal: boolean) {
+    head.material = useOriginal && original ? original : clay
+    overlay.material = useOriginal && over ? over : clayOverlay
+  }
+  function mount(g: T.BufferGeometry) {
+    head.traverse((part) => {
+      if (part instanceof T.Mesh) part.geometry = g
+    })
+    original = originalSubject(g, uniforms, true)
+    over = originalSubject(g, uniforms, true, true)
+    finish(uniforms.useMaterials.value)
+  }
+  mount(geometry)
+  return Object.assign(head, { cutaway, finish, mount })
 }
 
 function frontLayer(shader: string) {

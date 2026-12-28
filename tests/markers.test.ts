@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { BoxGeometry, Mesh, OrthographicCamera } from 'three'
 import {
   subjectBounds,
+  thumbnailCrop,
   trackLabel,
   measurementLabel,
   covers,
@@ -31,6 +32,11 @@ test('Subject clearance follows the actual mesh and leaves room above and below'
   const head = new Mesh(new BoxGeometry(1, 2, 0.5))
   head.position.x = 0.5
   head.updateMatrixWorld()
+  const crop = thumbnailCrop(subjectBounds(head, camera, 400, 400, 0))
+  assert.equal(crop.x + crop.width / 2, 250)
+  assert.equal(crop.y + crop.height / 2, 200)
+  assert.equal(200 / crop.height, 0.9)
+  assert.equal(crop.width / crop.height, 340 / 300)
   assert.deepEqual(subjectBounds(head, camera, 400, 400), {
     left: 189,
     right: 311,
@@ -40,6 +46,7 @@ test('Subject clearance follows the actual mesh and leaves room above and below'
   head.rotation.z = Math.PI / 2
   head.updateMatrixWorld()
   const next = subjectBounds(head, camera, 400, 400)
+  assert(Math.abs(thumbnailCrop(subjectBounds(head, camera, 400, 400, 0)).height - crop.height) < 1e-6)
   assert.ok(Math.abs(next.top - 139) < 1e-6 && Math.abs(next.left - 139) < 1e-6)
 })
 

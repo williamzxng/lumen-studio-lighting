@@ -12,6 +12,23 @@ vec3 studioExposure(){
   vec3 v=normalize(cameraPosition-p);
   vec3 local=inverseSet*p;
   float ao=clamp(setAO,0.,1.);
+  #ifdef ORIGINAL
+    vec4 cm,gr;
+    ao=readMaterial(p,n,cm,gr);
+    ao=previewOcclusion(ao,setAO,cm.a);
+    vec3 colour=materialRoom(cm,gr,n,v,ao,ambientRoom,sky);
+    for(int i=0;i<6;i++){
+      if(i>=lampCount)break;
+      Emitter lamp=lamps[i];
+      vec3 delta=lamp.origin-p;
+      float dd=max(.002,dot(delta,delta));
+      vec3 L=delta*inversesqrt(dd);
+      float intensity=emission(lamp,L)*max(0.,dot(n,L))/dd;
+      if(boardCount>0)intensity*=transmission(p,delta,lamp);
+      colour+=lamp.radiance*intensity*materialLight(cm,gr.w,n,v,L,lampSpread(lamp,dd));
+    }
+    return displayColour(colour);
+  #endif
   #ifdef MINI_CAST
     vec3 rho=vec3(.68,.655,.62);
     vec3 room=castRoom(n,ao,ambientRoom,sky);
@@ -51,7 +68,7 @@ vec3 studioExposure(){
       #ifdef MINI_BASE
         float alpha=stoneRoughness+.15*min(1.,w);
       #else
-        float alpha=.058+.15*min(1.,w);
+        float alpha=(customSubject?.13:.058)+.15*min(1.,w);
       #endif
       float d=nh*nh*(alpha-1.)+1.;
       float nv=max(.01,dot(n,v));

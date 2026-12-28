@@ -1,3 +1,4 @@
+import { tr, language } from './i18n'
 import { useLayoutEffect, useRef } from 'react'
 import { clamp } from './lighting'
 
@@ -37,12 +38,12 @@ export function PaneDivider({ onDrag }: { onDrag: (active: boolean) => void }) {
       handle.setAttribute('aria-valuemin', percent(min))
       handle.setAttribute('aria-valuemax', percent(max))
       handle.setAttribute('aria-valuenow', percent(left))
-      handle.setAttribute('aria-valuetext', percent(left) + '% portrait')
+      handle.setAttribute('aria-valuetext', percent(left) + '% ' + tr('portrait'))
     })
     observer.observe(handle.parentElement!)
     observer.observe(document.getElementById('portrait-pane')!)
     return () => observer.disconnect()
-  }, [])
+  }, [language])
 
   function reset() {
     ref.current!.parentElement!.style.removeProperty('--studio-share')
@@ -61,9 +62,9 @@ export function PaneDivider({ onDrag }: { onDrag: (active: boolean) => void }) {
       className="pane-divider"
       role="separator"
       aria-orientation="vertical"
-      aria-label="Resize portrait and studio"
+      aria-label={tr('Resize portrait and studio')}
       aria-controls="portrait-pane"
-      title="Drag to resize · Double-click to reset"
+      title={tr('Drag to resize · Double-click to reset')}
       tabIndex={0}
       onPointerDown={(e) => {
         if (e.button !== 0 || !e.isPrimary || drag.current) return

@@ -1,0 +1,63 @@
+{
+  "version": 1,
+  "lights": [
+    {
+      "id": "key",
+      "name": "Key",
+      "type": "Softbox",
+      "color": "#ffefdc",
+      "aim": "Face",
+      "on": true,
+      "power": 100,
+      "size": 68,
+      "beam": 48,
+      "azimuth": -56,
+      "height": 2.11,
+      "distance": 1.14
+    },
+    {
+      "id": "fill",
+      "name": "Fill",
+      "type": "Octabox",
+      "color": "#c6ddff",
+      "aim": "Face",
+      "on": true,
+      "power": 11,
+      "size": 90,
+      "beam": 48,
+      "azimuth": 48,
+      "height": 1.65,
+      "distance": 1.29
+    },
+    {
+      "id": "rim",
+      "name": "Rim",
+      "type": "Stripbox",
+      "color": "#c3deff",
+      "aim": "Face",
+      "on": true,
+      "power": 84,
+      "size": 82,
+      "beam": 48,
+      "azimuth": 136,
+      "height": 2.02,
+      "distance": 1.08
+    }
+  ],
+  "sweep": "#b7bdc8",
+  "turn": 21,
+  "sceneTurn": 0,
+  "cameraAngle": 0,
+  "zoom": 100,
+  "exposure": 0,
+  "camera": {
+    "height": 1.455,
+    "distance": 2.12,
+    "tilt": 0,
+    "roll": 0,
+    "focalLength": 62,
+    "aperture": 4,
+    "shutter": 125,
+    "iso": 100
+  }
+}
