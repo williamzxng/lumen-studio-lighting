@@ -8,11 +8,15 @@ Everything runs in your browser. You can try all 40 lighting setups, import mode
 
 [![Lumen showing a portrait of David on the left and the three lights, camera and controls that produced it on the right](docs/images/studio.jpg)](https://lumen-studio-lighting.williamzxng.chatgpt.site/)
 
-## What’s new in 0.2.0
+## What’s new in 0.2.1
+
+Import static **glTF** and **FBX** models with embedded or separate textures. The import menu shows which files to select for each format. **Import model** and **Compare lighting** are available as soon as the toolbar appears after a refresh.
+
+## Quick start
 
 | What you want to do | Where to start |
 | --- | --- |
-| Light your own model | Click the **cube** beside **Export**. Open a GLB, OBJ or STL, then compare its original materials with **Clay**. Lumen fits the model and prepares shadows in the background. |
+| Light your own model | Click the **cube** beside **Export**. Open a GLB, glTF, FBX, OBJ or STL, then compare its original materials with **Clay**. Lumen fits the model and prepares shadows in the background. |
 | Take the lights into Blender | Choose **Export → Blender lights (.usda)**. Each enabled light stays editable. [Try the Three-point example](#try-three-point-in-blender). |
 | Set up a shot | Click the **tripod** or open **Scene → Camera**. Adjust height, distance, tilt, roll, focal length, zoom and exposure. |
 | Make room for a larger subject | Increase **Scene spacing** to move the lights and camera outwards. Resize or hide the **Podium**, then pick a **Focus point** on the model. |
@@ -72,7 +76,7 @@ Want to build your own? Choose **Blank scene** after the built-in setups, then *
 
 ## Light your own model
 
-1. Click the **cube → Choose model** and select a static GLB, OBJ or STL. For a textured OBJ, select the OBJ, MTL and image files together. Lumen starts with **Original** when it finds supported materials or vertex colours and uses **Clay** otherwise.
+1. Click the **cube → Choose model** and select a static GLB, glTF, FBX, OBJ or STL. Embedded textures load automatically. Select any separate PNG or JPEG textures with the model, along with the BIN for glTF or MTL for OBJ if supplied. Lumen starts with **Original** when it finds supported materials or vertex colours and uses **Clay** otherwise.
 2. In **Edit model**, press **W** to move, **E** to rotate or **R** to scale. For a full-length figure, turn off **Show podium** and click **Place on floor**. Choose **Set** to keep the placement or **Cancel** to go back.
 3. Open **Scene → Focus point → Pick on model** and click a feature such as an eye. The camera and subject lights follow it. To aim one light independently, select it and use **Position → Pick on model**.
 4. Click the tripod. Try a **35 mm** lens up close, then move back and switch to **85 mm**. Match the crop and compare how the proportions change. Aperture, shutter speed and ISO affect exposure only.

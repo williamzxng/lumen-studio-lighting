@@ -143,7 +143,9 @@ export async function prepareMaterials(
       const type = source.mimeType
       const [width, height] = imageSize(bytes, type)
       pixels += width * height
-      check(width > 0 && height > 0 && width <= 4096 && height <= 4096 && pixels <= 32 * 1024 * 1024)
+      // Embedded maps can be as large as external ones. Decode sequentially
+      // at the smaller output size below, keeping the GPU budget unchanged.
+      check(width > 0 && height > 0 && width <= 8192 && height <= 8192 && pixels <= 128 * 1024 * 1024)
       images.set(info.source, { bytes, type, width, height })
     }
     const image = images.get(info.source)!

@@ -5,6 +5,7 @@ import {
   ModelImportError,
   prepareConverted,
   prepareGlb,
+  prepareGltf,
   type PreparedMesh,
 } from './clay.ts'
 import { convertMesh } from './importMesh.ts'
@@ -14,7 +15,7 @@ async function read(file: File) {
   return { name: file.name, data: await file.arrayBuffer() }
 }
 
-// Process one large photo at a time, before allocating the expanded OBJ.
+// Process one large photo at a time, before allocating the mesh.
 // Read only a header to check the dimensions. Never pass an unbounded image
 // to the decoder or build a full-resolution canvas.
 async function prepareMaps(files: File[]) {
@@ -65,10 +66,18 @@ async function prepareMaps(files: File[]) {
 
 async function prepare(files: File[]): Promise<PreparedMesh> {
   if (!fitsSourceBudget(files)) throw new ModelImportError(modelSizeError)
-  const [model, ...companions] = /\.obj$/i.test(files[0].name) ? await prepareMaps(files) : files
+  const [model, ...companions] = await prepareMaps(files)
   const file = await read(model)
   if (/\.glb$/i.test(file.name)) return prepareGlb(file.data)
-  const { doc, data, missing } = convertMesh(file, await Promise.all(companions.map(read)))
+  const assets = await Promise.all(companions.map(read))
+  if (/\.gltf$/i.test(file.name)) {
+    const { convertGltf } = await import('./importGltf.ts')
+    const { doc, data, missing } = await convertGltf(file, assets)
+    return { ...(await prepareGltf(doc, data, file.data)), missing }
+  }
+  const { doc, data, missing } = /\.fbx$/i.test(file.name)
+    ? await (await import('./importFbx.ts')).convertFbx(file, assets)
+    : convertMesh(file, assets)
   return { ...(await prepareConverted(doc, data, file.data)), missing }
 }
 

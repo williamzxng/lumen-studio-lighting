@@ -3700,10 +3700,10 @@ html:not([lang='en']) .turn-label {
 }
 
 /* Keep repeated actions aligned, with one divider between related controls. */
-dialog:has(.menu-list) .dialog-body {
+dialog:has(.menu-list, .model-picker) .dialog-body {
   padding: 14px;
 }
-dialog:has(.menu-list) .dialog-title {
+dialog:has(.menu-list, .model-picker) .dialog-title {
   padding: 0 10px;
   margin: 2px 0 10px;
 }
@@ -3726,6 +3726,69 @@ dialog:has(.menu-list) .dialog-title {
   font-size: 12px;
   color: #b5b8bf;
   font-variant-numeric: tabular-nums;
+}
+.model-picker {
+  margin: 4px 8px 0;
+}
+.model-picker > .btn {
+  width: 100%;
+  min-height: 40px;
+  height: auto;
+  padding-block: 8px;
+  font-size: 14px;
+  white-space: normal;
+}
+.model-formats {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 9px 16px;
+  margin: 18px 0;
+  color: #c7c9cf;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.model-formats dt {
+  color: var(--ink);
+  font-weight: 650;
+}
+.model-formats dd {
+  margin: 0;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+.import-details {
+  border-top: 1px solid var(--line);
+}
+.import-details summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  cursor: pointer;
+  list-style: none;
+  padding: 13px 0 6px;
+  color: var(--muted);
+}
+.import-details summary::-webkit-details-marker {
+  display: none;
+}
+.import-details summary:hover,
+.import-details[open] summary {
+  color: var(--ink);
+}
+.import-details[open] svg {
+  transform: rotate(180deg);
+}
+.model-picker .menu-list {
+  border-top: 1px solid var(--line);
+  margin: 8px 0 0;
+  padding-top: 6px;
+}
+.model-picker .menu-list button {
+  margin-inline: -8px;
+  padding-inline: 8px;
+  min-height: 38px;
+  height: auto;
+  white-space: normal;
 }
 .menu-list .history-row {
   display: grid;

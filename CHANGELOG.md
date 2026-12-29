@@ -2,6 +2,12 @@
 
 [Studio guide](README.md) · [Controls and shortcuts](docs/controls.md) · [Rendering details](docs/rendering.md)
 
+## 0.2.1 · 29 December 2026
+
+- Open static **glTF** and **FBX** models with embedded or separate PNG and JPEG textures. Select any external files with the model, including the BIN for glTF. Lumen names missing files so you can reselect them.
+- **Import model** shows one short instruction per format. Select the OBJ, MTL and texture images together for textured OBJ models. **Import details** contains the file limits and storage notes.
+- **Compare lighting** and **Import model** work as soon as the toolbar appears, including after a refresh. Lumen captures the requested lighting or opens the selected model once the first frame is ready.
+
 ## 0.2.0 · 29 December 2026
 
 ### Light your own models and take the lights into Blender

@@ -3,17 +3,17 @@ import { prepareMaterials, type MaterialDocument } from './materials.ts'
 import { prepareLighting } from './prepareLighting.ts'
 import { baseHeight } from '../lighting.ts'
 
-// Cap the combined input after preprocessing large OBJ maps. Geometry and
+// Cap the combined input after preprocessing large external maps. Geometry and
 // decoded textures have separate budgets because file size cannot predict either.
 export const maxModelMiB = 265
 export const maxModelBytes = maxModelMiB * 1024 * 1024
 export const maxTriangles = 1_000_000
-// Expanded OBJ/STL faces and unindexed GLBs need all three corners.
+// Expanded FBX/OBJ/STL faces and unindexed glTF meshes need all three corners.
 export const maxVertices = 3 * maxTriangles
 export const modelSizeError = 'Files exceed the {0} MB limit.'
 
 // Check sizes before reading any data. Large external images can shrink in
-// the worker, so bound their raw bytes separately from the mesh and MTL.
+// the worker, so bound their raw bytes separately from the model and supporting data.
 export function fitsSourceBudget(files: readonly Pick<File, 'name' | 'size'>[]) {
   let geometry = 0,
     textures = 0
@@ -169,7 +169,7 @@ function readGeometry(data: ArrayBuffer) {
   return assemble(doc, data, bin)
 }
 
-// OBJ and STL adapters supply equivalent local typed buffers, with no URI lookup.
+// Import adapters supply equivalent local typed buffers, with no URI lookup.
 function assemble(doc: ModelDocument, data: ArrayBuffer, bin: number) {
   const view = new DataView(data)
   const bytes = doc.buffers[0].byteLength
@@ -436,13 +436,25 @@ export function readClay(data: ArrayBuffer) {
 
 // Match a reselected local model by content, never by a filename or path.
 // Import still works where the browser doesn't expose Web Crypto.
-async function fingerprintOf(data: ArrayBuffer) {
+async function fingerprintOf(data: ArrayBuffer | ArrayBuffer[]) {
   if (!globalThis.crypto?.subtle) return ''
+  // A glTF's transforms are in JSON, but its vertices can live in a BIN.
+  // Hash both without concatenating potentially large source buffers.
+  if (Array.isArray(data)) {
+    const parts = await Promise.all(data.map((part) => crypto.subtle.digest('SHA-256', part)))
+    const bytes = new Uint8Array(32 * parts.length)
+    parts.forEach((part, i) => bytes.set(new Uint8Array(part), 32 * i))
+    data = bytes.buffer
+  }
   const digest = await crypto.subtle.digest('SHA-256', data)
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-async function prepare(mesh: MeshSource, source: ArrayBuffer, limit: number): Promise<PreparedMesh> {
+async function prepare(
+  mesh: MeshSource,
+  source: ArrayBuffer | ArrayBuffer[],
+  limit: number,
+): Promise<PreparedMesh> {
   const fingerprint = await fingerprintOf(source).catch(() => '')
   const triangles = mesh.index.length / 3,
     vertices = mesh.position.length / 3
@@ -462,6 +474,10 @@ async function prepare(mesh: MeshSource, source: ArrayBuffer, limit: number): Pr
 
 export function prepareGlb(data: ArrayBuffer) {
   return prepare(readGeometry(data), data, renderTriangles)
+}
+
+export function prepareGltf(doc: ModelDocument, data: ArrayBuffer, json: ArrayBuffer) {
+  return prepare(assemble(doc, data, 0), [json, data], renderTriangles)
 }
 
 export function prepareConverted(doc: ModelDocument, data: ArrayBuffer, source = data) {

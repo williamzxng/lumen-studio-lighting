@@ -226,11 +226,15 @@ export default function App() {
   const [reference, setReference] = useState<{
     preset: Preset
     mono: boolean
-    src: string
+    src?: string
     original?: Rig
   } | null>(null)
   const [split, setSplit] = useState(50)
-  const [state, setState] = useState<State>('loading')
+  // The first load can accept work. A later WebGL context loss must still
+  // suspend tools until the renderer has restored its buffers.
+  const [renderState, setRenderState] = useState<State | 'starting'>('starting')
+  const starting = renderState === 'starting'
+  const state = starting ? 'loading' : renderState
   const [mobile, setMobile] = useState('Studio')
   const [stripOpen, setStripOpen] = useState(true)
   const drawerStart = useRef<{ x: number; y: number } | null>(null)
@@ -477,7 +481,11 @@ export default function App() {
           comparingOriginal.current = false
           setReference((prev) => (prev?.original ? { preset: prev.preset, mono: prev.mono, src } : prev))
         }
-        setState(next)
+        if (next === 'error') {
+          setReference(null)
+          setModal((open) => (open === 'model' ? null : open))
+        }
+        setRenderState(next)
       })
       setSupportsTracing(portrait.current.supportsTracing)
       if (!portrait.current.supportsTracing) setQuality(false)
@@ -495,7 +503,7 @@ export default function App() {
       })
     } catch (e) {
       console.error(e)
-      setState('error')
+      setRenderState('error')
     }
     return release
   }, [])
@@ -702,8 +710,8 @@ export default function App() {
   }
   const viewerReady =
     state !== 'loading' && state !== 'error' && !reference?.original && displayLights === editingLights
-  const canUseTools = viewerReady && !pendingExport
-  const canCapture = canUseTools && amount === Number(neutral)
+  const canUseTools = (starting || viewerReady) && !pendingExport
+  const canCapture = viewerReady && !pendingExport && amount === Number(neutral)
   function openPresets() {
     setSearch('')
     setModal('presets')
@@ -784,6 +792,13 @@ export default function App() {
       rig.exposure !== base.exposure ||
       rig.sweep !== base.sweep
     const matched = changed && !pin
+    const before = matched ? (neutral ? neutralRig(original) : original) : undefined
+    // Keep the exact lighting requested during startup. The first portrait
+    // draw will capture it through the same path as an edited preset.
+    if (starting) {
+      setReference({ preset: base, mono: neutral, original: before ?? { ...shot, monochrome: neutral } })
+      return
+    }
     // A click during the fade should pin the chosen colour mode, not a partial mix.
     const snapshot = (canvas: HTMLCanvasElement) => canvas.toDataURL('image/jpeg', 0.98)
     setReference({
@@ -793,11 +808,13 @@ export default function App() {
         amount === Number(neutral)
           ? snapshot(result.current!)
           : portrait.current!.capturePreview({ ...shot, monochrome: neutral }, snapshot),
-      original: matched ? (neutral ? neutralRig(original) : original) : undefined,
+      original: before,
     })
     if (!matched) toast('View pinned. Change a light or choose a preset.')
   }
-  useEffect(() => {
+  // Clear stale framing before the toolbar becomes interactive. A passive
+  // mount effect can otherwise discard a click from the very first paint.
+  useLayoutEffect(() => {
     setReference(null)
   }, [
     rig.zoom,
@@ -945,9 +962,9 @@ export default function App() {
   function swapSubject(subject?: ImportedModel) {
     if (subject?.missing?.length)
       toast(
-        tr('For OBJ, select the MTL and textures together. Models without materials use clay.') +
+        tr('Select the model and its supporting files together.') +
           ' · ' +
-          subject.missing.join(' · '),
+          subject.missing.slice(0, 3).join(' · '),
       )
     else if (subject?.reduced) {
       const { triangles, vertices } = subject.reduced
@@ -1186,7 +1203,7 @@ export default function App() {
                 )}
               </>
             )}
-            {reference && (
+            {reference?.src && (
               <div className="compare">
                 <img
                   alt={
@@ -1633,6 +1650,7 @@ export default function App() {
       {modal === 'model' && (
         <ModelDialog
           close={() => setModal(null)}
+          waiting={state === 'loading'}
           apply={swapSubject}
           custom={!!model}
           frame={frameSubject}
@@ -1918,7 +1936,7 @@ export default function App() {
             <div>
               <Box />
               <p>
-                <b>{tr('Import model')} · GLB / OBJ / STL</b>
+                <b>{tr('Import model')} · GLB / glTF / FBX / OBJ / STL</b>
                 <kbd>W</kbd> {tr('Move')} · <kbd>E</kbd> {tr('Rotate')} · <kbd>R</kbd> {tr('Scale')} →{' '}
                 {tr('Set')}
                 <br />

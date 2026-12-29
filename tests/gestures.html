@@ -275,8 +275,26 @@
       const original = () => turn + '° / ' + zoom + '%'
       const checks = []
       const check = (name, run) => checks.push({ name, run })
-      check('Real app and controls', async () => {
+      check('Startup toolbar', async () => {
         frame.src = '../'
+        await until(() => find('.viewer-tools'), 'No toolbar on startup', 45000)
+        assert(!byLabel('Import model').disabled, 'Import disabled on startup')
+        assert(!byLabel('Compare lighting').disabled, 'Compare disabled on startup')
+        byLabel('Compare lighting').click()
+        await until(() => find('.compare .wipe'), 'Early comparison did not open', 45000)
+        const image = get('.compare img')
+        await image.decode()
+        const sample = document.createElement('canvas')
+        sample.width = sample.height = 32
+        const ctx = sample.getContext('2d')
+        ctx.drawImage(image, 0, 0, 32, 32)
+        const red = ctx.getImageData(0, 0, 32, 32).data.filter((_, i) => i % 4 === 0)
+        assert(Math.max(...red) - Math.min(...red) > 20, 'Comparison pinned a blank frame')
+        byLabel('End comparison').click()
+        await until(() => !find('.compare'), 'Could not end early comparison')
+        return 'Import and Compare available on first load, non-empty reference'
+      })
+      check('Real app and controls', async () => {
         await until(
           () =>
             find('.camera:not([data-render="loading"])') &&
@@ -1226,6 +1244,33 @@
         const material = () => find('.material-switch [aria-pressed="true"]')?.textContent
         byLabel('Import model').click()
         await until(() => find('dialog[open] input[type="file"]'), 'No import picker')
+        const hint = get('dialog .model-formats')
+        const formats = [...hint.querySelectorAll('dt')].map((term) => term.textContent)
+        equal(formats.join(' '), 'GLB glTF FBX OBJ STL', 'Import formats')
+        assert(
+          hint.checkVisibility() &&
+            hint.textContent.includes('embedded textures') &&
+            hint.textContent.includes('glTF, BIN and textures together') &&
+            hint.textContent.includes('Include any separate textures') &&
+            /OBJ.*MTL.*textures together/.test(hint.textContent) &&
+            hint.textContent.includes('without texture maps'),
+          'File selection instructions missing or hidden',
+        )
+        equal(
+          get('dialog button[aria-describedby]').getAttribute('aria-describedby'),
+          hint.id,
+          'Choose model description',
+        )
+        const details = get('dialog .import-details')
+        assert(!details.open, 'Technical details should be collapsed')
+        details.querySelector('summary').click()
+        assert(
+          details.open &&
+            details.innerText.includes('PNG / JPEG') &&
+            details.innerText.includes('265 MB'),
+          'Missing image formats or size limit',
+        )
+        details.querySelector('summary').click()
         upload('dialog', mesh)
         await expect(material, 'Clay', 'No material fallback')
         byLabel('Replace model')

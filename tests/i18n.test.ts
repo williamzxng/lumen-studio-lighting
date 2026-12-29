@@ -152,13 +152,13 @@ test('File selectors and exports retain the format names that users must recogni
     'Export JSON',
     'Export camera JSON',
     'Blender lights (.usda)',
-    'Choose one GLB, OBJ or STL file.',
-    'Up to {0} triangles for GLB, OBJ and STL.',
+    'Select glTF, BIN and textures together',
+    'Select OBJ, MTL and textures together',
     'Use an uncompressed static GLB with embedded textures.',
   ]
   for (const { code, labels } of locales) {
     for (const key of formats) {
-      for (const format of key.match(/PNG|JSON|\.usda|GLB|OBJ|STL/g) ?? []) {
+      for (const format of key.match(/PNG|JSON|\.usda|GLB|glTF|BIN|OBJ|MTL|STL/g) ?? []) {
         assert(labels[key].toLowerCase().includes(format.toLowerCase()), code + ' ' + key)
       }
     }
