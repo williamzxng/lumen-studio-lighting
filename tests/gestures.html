@@ -909,6 +909,12 @@
         assert(chroma() > 40, 'Expected coloured lighting')
         const motion = !frame.contentWindow.matchMedia('(prefers-reduced-motion: reduce)').matches
         const mix = () => Number(frame.contentWindow.getComputedStyle(thumb.nextElementSibling).opacity)
+        const toolbar = () =>
+          Array.from(app().querySelectorAll('.viewer-tools button'), (button) => {
+            const style = frame.contentWindow.getComputedStyle(button)
+            return [button.disabled, style.opacity, style.color].join('/')
+          }).join(' ')
+        const initialToolbar = toolbar()
         const fullColour = chroma()
         for (const inDialog of [false, true]) {
           if (inDialog) {
@@ -927,6 +933,7 @@
             )
             const transitions = []
             await until(() => {
+              equal(toolbar(), initialToolbar, 'Toolbar changed during Monochrome fade')
               const progress = mix()
               if (progress > 0 && progress < 1) transitions.push(chroma())
               return progress === Number(mono)
@@ -950,6 +957,7 @@
             await until(() => mix() > 0.25 && mix() < 1, 'No partial fade')
             toggle.click()
             await until(() => {
+              equal(toolbar(), initialToolbar, 'Toolbar changed during Monochrome reversal')
               assert(mix() < 1, 'Reversal flashed to grey')
               return mix() === 0
             }, 'No return to colour')

@@ -700,12 +700,10 @@ export default function App() {
     studio.current?.home(top, restore)
     setFromTop(top)
   }
-  const canCapture =
-    state !== 'loading' &&
-    state !== 'error' &&
-    !reference?.original &&
-    displayLights === editingLights &&
-    amount === Number(neutral)
+  const viewerReady =
+    state !== 'loading' && state !== 'error' && !reference?.original && displayLights === editingLights
+  const canUseTools = viewerReady && !pendingExport
+  const canCapture = canUseTools && amount === Number(neutral)
   function openPresets() {
     setSearch('')
     setModal('presets')
@@ -786,10 +784,15 @@ export default function App() {
       rig.exposure !== base.exposure ||
       rig.sweep !== base.sweep
     const matched = changed && !pin
+    // A click during the fade should pin the chosen colour mode, not a partial mix.
+    const snapshot = (canvas: HTMLCanvasElement) => canvas.toDataURL('image/jpeg', 0.98)
     setReference({
       preset: base,
       mono: neutral,
-      src: result.current!.toDataURL('image/jpeg', 0.98),
+      src:
+        amount === Number(neutral)
+          ? snapshot(result.current!)
+          : portrait.current!.capturePreview({ ...shot, monochrome: neutral }, snapshot),
       original: matched ? (neutral ? neutralRig(original) : original) : undefined,
     })
     if (!matched) toast('View pinned. Change a light or choose a preset.')
@@ -1271,7 +1274,7 @@ export default function App() {
                 <span className="hairline" />
                 <button
                   className="icon"
-                  disabled={!reference && (!canCapture || pendingExport)}
+                  disabled={!reference && !canUseTools}
                   aria-label={reference ? tr('End comparison') : tr('Compare lighting')}
                   data-hint={reference ? tr('End comparison') : tr('Compare lighting')}
                   aria-pressed={!!reference}
@@ -1290,7 +1293,7 @@ export default function App() {
                 </button>
                 <button
                   className="icon"
-                  disabled={!canCapture || pendingExport}
+                  disabled={!canUseTools}
                   aria-label={model ? tr('Edit model') : tr('Import model')}
                   aria-haspopup="dialog"
                   data-hint={model ? tr('Edit model') : tr('Import model')}
@@ -1421,7 +1424,7 @@ export default function App() {
           {!expanded && !draft && (
             <PresetRail presets={choices} selected={base.id} amount={amount} choose={go} />
           )}
-          {!rig.lights.length && !reference && !draft && canCapture && (
+          {!rig.lights.length && !reference && !draft && viewerReady && (
             <div className="empty-portrait">
               <AddLight first add={add} />
             </div>
@@ -1646,10 +1649,8 @@ export default function App() {
           quality={quality}
           toast={toast}
           close={() => setModal(null)}
-          quick={canCapture && !pendingExport}
-          trace={
-            supportsTracing && canCapture && !pendingExport && quality && !dark && state === 'ready'
-          }
+          quick={canCapture}
+          trace={supportsTracing && canCapture && quality && !dark && state === 'ready'}
           png={(trace, size) => {
             output.current = size
             setModal(null)
@@ -1660,7 +1661,7 @@ export default function App() {
       {modal === 'actions' && (
         <Dialog name={tr('Studio')} close={() => setModal(null)}>
           <div className="light-picker menu-list">
-            <button disabled={!canCapture || pendingExport || !!draft} onClick={openSave}>
+            <button disabled={!canCapture || !!draft} onClick={openSave}>
               <Bookmark size={17} />
               {tr('Save preset')}
             </button>
@@ -1681,7 +1682,7 @@ export default function App() {
               <span>{tr('Export')}</span>
               <small>USD · PNG · JSON</small>
             </button>
-            <button disabled={!canCapture || pendingExport} onClick={() => setModal('model')}>
+            <button disabled={!canUseTools} onClick={() => setModal('model')}>
               <Box size={17} />
               {model ? tr('Edit model') : tr('Import model')}
             </button>
@@ -1696,7 +1697,7 @@ export default function App() {
               }}
             />
             <hr />
-            <button disabled={!canCapture || pendingExport} onClick={() => compare(true)}>
+            <button disabled={!canUseTools} onClick={() => compare(true)}>
               <SquareSplitHorizontal size={17} />
               {reference ? tr('End comparison') : tr('Pin current view')}
             </button>

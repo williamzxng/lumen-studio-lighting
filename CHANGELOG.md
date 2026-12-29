@@ -34,6 +34,7 @@ Try one of Lumen’s 40 lighting setups on a model from your computer. Adjust th
 
 ### Presets, languages and fixes
 
+- The toolbar stays steady when you switch Monochrome on or off. Compare and Import model remain available throughout the fade.
 - Saved thumbnails now follow **Blank scene** and use a tighter crop. Rename, update, copy or delete a preset. Switching looks keeps your framing. Use **Restore saved framing** when you want the saved camera and stage back.
 - **Reset scene** keeps an imported model’s placement, rotation, scale and material. You can remember these settings for a preset and reapply them when you reopen the same model file.
 - **Recover** brings back unsaved lighting and framing after a reload in the same tab. Saving a preset keeps the full lighting setup even while you isolate a light or preview Monochrome.
